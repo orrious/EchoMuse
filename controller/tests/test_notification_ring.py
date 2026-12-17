@@ -79,7 +79,7 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_shared_selection_survives_restart(self):
         other = Ring(self.server, {"office": self.device})
-        self.prefs.save(dict(self.prefs.data, style="Green pulse"))
+        self.prefs.save(dict(self.prefs.data, style="Category · Success"))
         restored = notification.Preferences(self.prefs.path)
         restored.load()
         with patch.object(notification, "preferences", restored):
@@ -87,7 +87,7 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
                 ring.enabled = True
                 await ring.refresh()
                 self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["colors"],
-                                 PRESETS["Green pulse"][1])
+                                 PRESETS["Category · Success"][1])
         self.assertEqual(list(self.root.iterdir()), [self.prefs.path])
 
     async def test_broadcast_preserves_local_intent(self):
@@ -95,13 +95,13 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         await self.ring.refresh()
         self.assertFalse(self.ring.enabled)
         self.send.assert_awaited_once()
-        self.prefs.data["style"] = "Green pulse"
+        self.prefs.data["style"] = "Category · Success"
         self.ring.configure(True)
         self.ring.set_broadcast(False)
         await self.ring.refresh()
         self.assertTrue(self.ring.enabled)
         self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["colors"],
-                         PRESETS["Green pulse"][1])
+                         PRESETS["Category · Success"][1])
         self.ring.configure(False)
         await asyncio.wait_for(self.ring.task, 2)
         self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "off")
@@ -174,7 +174,7 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["colors"], [[180,0,0]])
         self.assertFalse(self.ring.stop_test("stale"))
         with self.assertRaises(ValueError):
-            self.ring.start_test("Green pulse", False)
+            self.ring.start_test("Category · Success", False)
         self.ring.set_broadcast(True)
         self.assertFalse(self.ring.stop_test(token))
         self.assertTrue(self.ring.broadcast)
@@ -197,7 +197,7 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.prefs.data["style"], "Yellow slow pulse")
         self.server.mic_muted = True
         with self.assertRaises(ValueError):
-            self.ring.start_test("Green pulse", False)
+            self.ring.start_test("Category · Success", False)
 
     async def test_individual_preview_phases(self):
         self.device.speaker_busy = 0
@@ -255,6 +255,18 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class NotificationPreferencesTests(unittest.TestCase):
+    def test_initial_categories_and_legacy_selection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            prefs = notification.Preferences(Path(folder) / "settings.json")
+            self.assertEqual(set(prefs.options()), {
+                "Info", "Success", "Personal", "Reminder", "Warning", "Critical", "Attention"})
+            self.assertEqual(prefs.data["phases"][notification.INFO]["level"], 1)
+            prefs.save(prefs.restore_pattern("Purple pulse"))
+            prefs.save(dict(prefs.data, style="Purple pulse"))
+            prefs.load()
+            self.assertEqual(prefs.data["style"], "Purple pulse")
+            self.assertIn("Purple pulse", prefs.options())
+
     def test_saved_styles_and_validation(self):
         from em_notification import Preferences
         with tempfile.TemporaryDirectory() as folder:
@@ -289,7 +301,7 @@ class NotificationPreferencesTests(unittest.TestCase):
             self.assertEqual(restored.data["phases"][key]["arrivalLevel"],37)
             self.assertEqual(restored.data["phases"][key]["level"],18)
             self.assertEqual(restored.data["phases"][key]["brightness"],62)
-            for bad in ("", "Desk", "Green pulse", "Red steady"):
+            for bad in ("", "Desk", "Category · Success", "Red steady"):
                 with self.assertRaises(ValueError):
                     restored.save(dict(restored.data, labels={key:bad}))
             restored.save(dict(restored.data,labels={"Desk":"Mailbox"},overrides={},phases={}))
@@ -312,15 +324,15 @@ class NotificationPreferencesTests(unittest.TestCase):
             self.assertNotIn("Desk", prefs.data["custom"])
             self.assertEqual(prefs.data["phases"][key]["pendingRing"],spec)
             prefs.save(dict(prefs.data, labels={key:"Renamed"},overrides={key:spec}))
-            prefs.save(prefs.remove_pattern(key,"Green pulse"))
+            prefs.save(prefs.remove_pattern(key,"Category · Success"))
             prefs.load()
-            self.assertEqual(prefs.data["style"],"Green pulse")
+            self.assertEqual(prefs.data["style"],"Category · Success")
             self.assertNotIn(key, prefs.options())
             self.assertIsNone(prefs.resolve("Renamed"))
             prefs.save(prefs.restore_pattern(key))
             self.assertIn("Info", prefs.options())
             self.assertEqual(prefs.animation(key),PRESETS[key])
-            self.assertEqual(prefs.data["style"],"Green pulse")
+            self.assertEqual(prefs.data["style"],"Category · Success")
             for name in list(prefs.available())[1:]:
                 prefs.save(prefs.remove_pattern(name,key))
             with self.assertRaisesRegex(ValueError, "last one"):

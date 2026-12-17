@@ -11246,6 +11246,7 @@ function NotificationSettings({devices}) {
       <div style={{flex:'1 1 260px',minWidth:0,display:'grid',gap:12}}>
         <div style={{display:'grid',gridTemplateColumns:'minmax(0,1fr) 38px auto',gap:10,alignItems:'end'}}>
           <label>Notification
+            <span aria-hidden="true" style={{display:'inline-block',width:12,height:12,borderRadius:'50%',marginLeft:8,verticalAlign:'middle',background:previewHex(spec.colors[0]),border:'1px solid var(--border-hard)'}}/>
             <select style={{...field,width:'100%',marginTop:6}} disabled={locked||!!edit} value={edit?'':cfg.style} onChange={e=>save({style:e.target.value})}>
               {edit?<option value="">{edit.name||"New notification"}</option>:keys.map(n=><option key={n} value={n}>{label(n)}</option>)}
             </select>
