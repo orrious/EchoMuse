@@ -11064,23 +11064,17 @@ function NotificationSettings() {
         draw();
         return;
       }
-      notes.forEach((hz,i)=>{
-        const tone=ctx.createOscillator(), gain=ctx.createGain(), t=start+i*.25;
-        tone.frequency.value=hz;
-        gain.gain.setValueAtTime(0,t);
-        const amplitude = .11*level/100;
-        if (sound==='Gentle pulse') {
-          for (let j=1;j<=32;j++) gain.gain.linearRampToValueAtTime(amplitude*Math.sin(Math.PI*j/32)**2,t+j/128);
-        } else {
-        gain.gain.linearRampToValueAtTime(amplitude,t+.012);
-        gain.gain.setValueAtTime(amplitude,t+.03);
-        gain.gain.linearRampToValueAtTime(0,t+.25);
-        }
-        tone.connect(gain).connect(ctx.destination);
-        tone.start(t); tone.stop(t+.25);
-        if (i===notes.length-1) tone.onended=()=>{if(preview.current===current) stopPreview();};
-      });
-    } catch(e) { fail(e); }
+      const blob=await API.blob('/api/notifications/preview?name='+encodeURIComponent(sound));
+      if (preview.current!==current) return;
+      const buffer=await ctx.decodeAudioData(await blob.arrayBuffer());
+      if (preview.current!==current) return;
+      const source=ctx.createBufferSource(), gain=ctx.createGain();
+      source.buffer=buffer;
+      gain.gain.value=level/100;
+      source.connect(gain).connect(ctx.destination);
+      source.onended=()=>{if(preview.current===current) stopPreview();};
+      source.start();
+    } catch(e) { if (preview.current) stopPreview(); fail(e); }
   }
   const selected = cfg.presets[cfg.style];
   const spec = edit || (Array.isArray(selected)

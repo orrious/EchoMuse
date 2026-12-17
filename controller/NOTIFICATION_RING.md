@@ -123,3 +123,14 @@ a four-second yellow pulse and Gentle pulse at 10% signal amplitude. These
 are approximate EchoMuse defaults. Adjust the pending level independently.
 Audio is opt-in. Muted or busy Echos skip playback. Choose Silent for either
 phase to disable its sound. Sound previews play only in the current browser.
+
+## Classic notification sounds
+
+Echo 01 · Classic, Echo 02 · Rising and Echo 03 · Resonant are synthesizer
+approximations of the three notification references in Amazon's
+[Alexa Voice Service SDK](https://github.com/alexa/avs-device-sdk/tree/84aabe99d0205610dfd30fbd5be134c92fd332e9/ApplicationUtilities/Resources/Audio/include/Audio/Data).
+The [notification factory](https://github.com/alexa/avs-device-sdk/blob/84aabe99d0205610dfd30fbd5be134c92fd332e9/ApplicationUtilities/Resources/Audio/src/NotificationsAudioFactory.cpp)
+selects 01 as the SDK default. Specific products and cloud-supplied sounds may
+vary. The controller synthesizes each from overlapping sine waves and individual
+amplitude curves. No Amazon recordings are bundled. Classic is the yellow
+slow pulse arrival default unless you have already saved another sound.

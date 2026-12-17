@@ -27,6 +27,7 @@ log = logging.getLogger("echomuse.api")
 
 
 def register(app: web.Application) -> None:
+    app.router.add_get("/api/notifications/preview", _preview_chime)
     app.router.add_get("/api/notifications", _notifications)
     app.router.add_post("/api/notifications", _notifications)
     app.router.add_get("/api/global/config",   _get_global_config)
@@ -143,3 +144,19 @@ async def _notifications(request):
             return em_http.error("invalid_style", str(exc), 400)
     return em_http.ok(dict(em_notification.preferences.data, presets=em_notification.PRESETS,
                             chimes=em_notification.CHIMES))
+
+
+@auth.require_admin
+async def _preview_chime(request):
+    import io
+    import wave
+    import em_notification
+
+    name = request.query.get("name")
+    if name not in em_notification.CHIME_AUDIO:
+        return em_http.error("unknown_sound", "Unknown notification sound.", 400)
+    out = io.BytesIO()
+    with wave.open(out, "wb") as wav:
+        wav.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+        wav.writeframes(em_notification.CHIME_AUDIO[name])
+    return web.Response(body=out.getvalue(), content_type="audio/wav")

@@ -82,7 +82,7 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
             self.device.notification_frame = (None, 0)
             await self.ring.refresh()
             play.assert_awaited_once()
-            self.assertEqual(len(play.await_args.args[1]), 48000)
+            self.assertEqual(len(play.await_args.args[1]), 138240)
             self.ring.set_broadcast(False)
             await self.ring.task
             self.server.output_mute.muted = True
@@ -104,7 +104,7 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
             self.ring.arm_cue()
             await self.ring.refresh()
             self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "solid")
-            play.assert_awaited_once_with(self.device, n.CHIME_AUDIO["Silver bells"])
+            play.assert_awaited_once_with(self.device, n.CHIME_AUDIO["Echo 01 · Classic"])
             self.ring.arrival_until = 0
             await self.ring.refresh()
             self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "pulse")

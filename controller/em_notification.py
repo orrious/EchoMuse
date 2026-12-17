@@ -41,12 +41,68 @@ DEFAULT_CHIMES = dict(zip(PRESETS, list(CHIMES)[1:], strict=True))
 CHIMES["Gentle pulse"] = [1175]
 
 
+# Independently synthesized approximations of the three AVS notification cues.
+# Each voice has a start time, amplitude breakpoints (seconds, relative gain)
+# and overlapping partials (frequency, relative amplitude).
+CLASSIC = {
+    "Echo 01 · Classic": (1.44, [
+        (.099, [(0,0),(.018,1),(.19,1),(.24,.72),(.28,.81),(.36,.36),(.46,.1),(.67,0)],
+         [(196,.235),(87.3,.031)]),
+        (.100, [(0,0),(.01,1),(.034,.61),(.069,.045),(.145,.32),(.186,.22),(.23,0)],
+         [(349.23,.33)]),
+        (.102, [(0,0),(.009,1),(.03,.63),(.065,.05),(.12,.16),(.18,.34),(.24,.02),(.48,0)],
+         [(784,.64),(787,.035)]),
+        (.327, [(0,0),(.01,1),(.047,.56),(.11,.31),(.23,.14),(.36,.02),(.80,0)],
+         [(1046.5,.68),(1059,.07),(1034,.06)]),
+        (.33, [(0,0),(.027,.78),(.065,1),(.14,.93),(.23,.51),(.33,.14),(.48,.04),(.91,0)],
+         [(130.81,.133),(261.63,.156)]),
+        (.345, [(0,0),(.04,1),(.11,1),(.21,.29),(.32,.06),(.41,.18),(.53,.02),(.84,0)],
+         [(523.25,.205)]),
+    ]),
+    "Echo 02 · Rising": (2.328, [
+        (.15, [(0,0),(.11,.4),(.20,1),(.31,.51),(.48,0)],
+         [(1568,.155),(196,.06),(784,.05),(392,.038),(3136,.01)]),
+        (.35, [(0,0),(.045,.27),(.12,.52),(.23,1),(.30,.22),(.4,.05),(.7,0)],
+         [(1760,.86),(146.83,.17),(880,.12),(293.66,.115),(587.33,.08)]),
+        (.58, [(0,0),(.012,1),(.065,.73),(.16,.55),(.28,.14),(.38,.05),(.65,0)],
+         [(2093,.94),(130.81,.26),(261.63,.09)]),
+        (.585, [(0,0),(.025,1),(.16,.68),(.37,.32),(.64,.18),(.87,.04),(1.4,0)],
+         [(1046.5,.37),(523.25,.142),(1047.8,.03)]),
+    ]),
+    "Echo 03 · Resonant": (1.776, [
+        (.068, [(0,0),(.014,1),(.053,.61),(.11,.26),(.28,.19),(.38,.25),(.51,.045),(1.45,0)],
+         [(349.23,.64),(174.61,.14),(698.46,.46),(1396.91,.07)]),
+        (.526, [(0,0),(.008,1),(.061,.66),(.18,.32),(.31,.16),(.49,.028),(.79,0)],
+         [(1864.66,.98),(698.46,.21),(174.61,.082)]),
+        (.53, [(0,0),(.014,1),(.094,.62),(.29,.46),(.51,.29),(.73,.13),(1.08,0)],
+         [(466.16,.38),(349.23,.065),(1398.46,.018)]),
+    ]),
+}
+CHIMES.update({key: [] for key in CLASSIC})
+DEFAULT_CHIMES["Yellow slow pulse"] = "Echo 01 · Classic"
+
+
+def classic_pcm(name):
+    import numpy as np
+    duration, voices = CLASSIC[name]
+    mix = np.zeros(round(duration * 48000))
+    for start, curve, partials in voices:
+        offset = round(start * 48000)
+        t = np.arange(round(curve[-1][0] * 48000)) / 48000
+        envelope = np.interp(t, *zip(*curve))
+        wave = sum(gain * np.sin(2*np.pi*freq*t) for freq, gain in partials)
+        mix[offset:offset+len(t)] += envelope * wave
+    return np.rint(mix * (5600 / np.max(np.abs(mix)))).astype("<i2").tobytes()
+
+
 def chime_pcm(name):
     """48 kHz mono signed PCM. Short fades avoid clicks between notes."""
     from array import array
     import math
     import sys
 
+    if name in CLASSIC:
+        return classic_pcm(name)
     samples = array("h")
     for hz in CHIMES[name]:
         for i in range(12000):
