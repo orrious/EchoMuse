@@ -248,7 +248,7 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(self.ring.next_cue, due + 20)
         for bad in (0, 13, 1.5, True):
             self.prefs.data["phases"][notification.INFO]["soundMultiplier"] = bad
-            with self.assertRaisesRegex(ValueError, "multiplier"):
+            with self.assertRaisesRegex(ValueError, "frequency"):
                 self.prefs.validate(self.prefs.data)
 
     def test_pending_intervals(self):

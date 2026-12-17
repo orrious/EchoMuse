@@ -151,11 +151,11 @@ Saving or exporting a pattern captures the actual settings of both phases.
 Older patterns that use ring references are resolved when opened.
 
 - Arrival plays once when the switch turns on and lasts 1.5 seconds.
-- Under **Pending → Sound interval**, select the number of ring cycles
-  between sounds. With a four-second pulse, 3× plays every twelve seconds.
+- Under **Pending → Sound frequency**, choose how often the sound repeats
+  relative to the ring. With a four-second pulse, 1/4× plays every sixteen seconds.
   This changes repetition only. Gentle pulse still follows the bright half
   of the selected cycle. Spin and Rotate use full rotations. Steady uses a
-  four-second base. Flash defaults to 4× and other motions to 1×.
+  four-second base. Flash defaults to 1/4× and other motions to 1×.
   To avoid overlapping chimes, the editor skips intervals under 1.5 seconds
   except for synchronized Gentle pulse. The preview lasts 15 seconds, so
   longer intervals may play only once.

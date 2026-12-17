@@ -691,7 +691,7 @@ class Preferences:
             if "soundMultiplier" in item:
                 multiplier = item["soundMultiplier"]
                 if type(multiplier) is not int or not 1 <= multiplier <= 12:
-                    raise ValueError("Choose a sound multiplier from 1 to 12.")
+                    raise ValueError("Choose a sound frequency from 1/12× to 1×.")
                 profiles[key]["soundMultiplier"] = multiplier
             if key in SN_STYLES.values():
                 profiles[key]["overrideRecipientColor"] = item.get("overrideRecipientColor", False)

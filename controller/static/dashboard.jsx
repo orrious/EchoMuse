@@ -11357,11 +11357,11 @@ function NotificationSettings({devices}) {
             onChange={e=>pending?setPhase({pendingSound:e.target.value}):setEdit({...edit,sound:e.target.value})}>
             {Object.keys(cfg.chimes).map(n=><option key={n}>{n}</option>)}
           </select>:<div>{cue}</div>}
-          {pending && cue!=='Silent' && <label>Sound interval · Every {timing.interval} s
-            {edit && <select aria-label="Pending sound multiplier" style={input} disabled={locked}
+          {pending && cue!=='Silent' && <label>Sound frequency · Every {timing.interval} s
+            {edit && <select aria-label="Pending sound frequency" style={input} disabled={locked}
               value={timing.count} onChange={e=>setPhase({soundMultiplier:Number(e.target.value)})}>
               {Array.from({length:13-timing.minimum},(_,i)=>i+timing.minimum).map(n=>
-                <option key={n} value={n}>{n}× {pattern==='solid'?'4 s':'ring cycle'}</option>)}
+                <option key={n} value={n}>{n===1?'1':'1/'+n}× {pattern==='solid'?'base rate (4 s)':'ring rate'}</option>)}
             </select>}
           </label>}
           <label>Volume · {cue==='Silent'?'Off':volume+'%'}
