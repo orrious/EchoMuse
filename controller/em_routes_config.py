@@ -27,6 +27,7 @@ log = logging.getLogger("echomuse.api")
 
 
 def register(app: web.Application) -> None:
+    app.router.add_post("/api/notifications/test", _test_notification)
     app.router.add_get("/api/notifications/preview", _preview_chime)
     app.router.add_get("/api/notifications", _notifications)
     app.router.add_post("/api/notifications", _notifications)
@@ -160,3 +161,27 @@ async def _preview_chime(request):
         wav.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
         wav.writeframes(em_notification.CHIME_AUDIO[name])
     return web.Response(body=out.getvalue(), content_type="audio/wav")
+
+
+@auth.require_admin
+async def _test_notification(request):
+    import em_esphome
+
+    data = await em_http.json_body(request)
+    if not isinstance(data, dict) or not isinstance(data.get("device_id"), str):
+        return em_http.error("invalid_target", "Select one Dot.", 400)
+    server = em_esphome.get_server(data["device_id"])
+    if server is None:
+        return em_http.error("offline", "This Dot is unavailable.", 409)
+    if "stop" in data:
+        if not isinstance(data["stop"], str):
+            return em_http.error("invalid_test", "Invalid test ID.", 400)
+        return em_http.ok({"stopped": server.ring.stop_test(data["stop"])})
+    if "draft" in data and not isinstance(data["draft"], dict):
+        return em_http.error("invalid_draft", "Invalid style.", 400)
+    try:
+        token = server.ring.start_test(data.get("style"), data.get("audible", False),
+                                       data.get("draft"))
+    except ValueError as exc:
+        return em_http.error("test_unavailable", str(exc), 400)
+    return em_http.ok({"token": token, "duration": 15})

@@ -11003,7 +11003,76 @@ function DeployAllModal({ release, devices, deployState, onStarted, onDismiss, o
 // ─── SettingsPanel ─────────────────────────────────────────────────────────────
 // Gear icon → modal with two tabs: Fleet Config and Account.
 
-function NotificationSettings() {
+function DotNotificationTest({devices,cfg,edit,busy,stopBrowser}) {
+  const [target,setTarget] = useState('');
+  const [pattern,setPattern] = useState('');
+  const [sound,setSound] = useState(false);
+  const [running,setRunning] = useState(null);
+  const [sending,setSending] = useState(false);
+  const [message,setMessage] = useState('');
+  const [seconds,setSeconds] = useState(0);
+  const dots = devices.filter(d=>d.approved && d.connected)
+    .sort((a,b)=>(a.label||a.device_id).localeCompare(b.label||b.device_id));
+  const names = [...Object.keys(cfg.presets),...Object.keys(cfg.custom)];
+  const selected = names.includes(pattern) ? pattern : cfg.style;
+  const dot = dots.find(d=>d.device_id===target);
+  const disabled = sending || !!running || busy;
+  const field = {padding:9,width:'100%',minWidth:0,color:'var(--text)',background:'var(--surface)',border:'1px solid var(--border-hard)',borderRadius:8};
+  const url = '/api/notifications/test';
+  useEffect(()=>{
+    if (!running) return;
+    const timer=setInterval(()=>{
+      const left=Math.max(0,Math.ceil((running.end-Date.now())/1000));
+      setSeconds(left);
+      if (!left) {setRunning(null);setMessage('Test finished.');}
+    },250);
+    return ()=>clearInterval(timer);
+  },[running]);
+  async function test() {
+    setSending(true); setMessage('');
+    try {
+      if (running) {
+        await API.post(url,{device_id:running.device,stop:running.token});
+        setRunning(null); setMessage('Test stopped.');
+        return;
+      }
+      stopBrowser();
+      const body={device_id:target,style:selected,audible:sound};
+      if (edit) {
+        const {name,sound:cue,profile,...spec}=edit;
+        let key='Test style';
+        while(names.some(n=>n.toLowerCase()===key.toLowerCase())) key+='X';
+        body.style=key;
+        body.draft={custom:{...cfg.custom,[key]:spec},sounds:{...cfg.sounds,[key]:cue},phases:{...cfg.phases,[key]:profile}};
+      }
+      const result=await API.post(url,body);
+      setSeconds(result.duration);
+      setRunning({device:target,name:dot.label||target,token:result.token,end:Date.now()+1000*result.duration});
+    } catch(e) {setMessage(e.error||e.message||'Could not test this device.');}
+    finally {setSending(false);}
+  }
+  return <section style={{padding:16,background:'var(--card)',borderRadius:14,display:'grid',gap:12}}>
+    <SectionLabel>Test on one Dot</SectionLabel>
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(200px,1fr))',gap:12}}>
+      <label>Device<select style={field} disabled={disabled} value={dot?target:''} onChange={e=>{setTarget(e.target.value);setMessage('');}}>
+        <option value="">{dots.length?'Select a Dot':'No connected Dots'}</option>
+        {dots.map(d=><option key={d.device_id} value={d.device_id}>{d.label||d.device_id}{d.label?' · '+d.device_id.slice(-4):''}</option>)}
+      </select></label>
+      <label>Test pattern<select style={field} value={edit?'':selected} disabled={disabled||!!edit} onChange={e=>setPattern(e.target.value)}>
+        {edit?<option value="">Current draft</option>:names.map(n=><option key={n}>{n}</option>)}
+      </select></label>
+    </div>
+    <Toggle label="Include sound" sub="Plays only on the selected Dot, even when household audio is off." value={sound} disabled={disabled} onChange={setSound}/>
+    <div style={{display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}}>
+      <Pill accent={!running} danger={!!running} disabled={sending||(!running&&(!dot||busy))} onClick={test}>
+        {running?'Stop test':'Test on device'}
+      </Pill>
+      <span role="status" style={{fontSize:13,color:'var(--muted)'}}>{running?running.name+' · '+seconds+'s remaining':message||'Arrival and pending · 15 seconds · No inbox entry'}</span>
+    </div>
+  </section>;
+}
+
+function NotificationSettings({devices}) {
   const [cfg, setCfg] = useState(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -11160,6 +11229,7 @@ function NotificationSettings() {
         </div>;
       })}
     </div>
+    <DotNotificationTest devices={devices} cfg={cfg} edit={edit} busy={busy} stopBrowser={()=>{stopPreview();setPreviewRing(null);}}/>
     {!edit ? <div style={row}>
       <Pill accent disabled={busy} onClick={()=>{setEdit({...spec,name:'',sound,profile});setNote('');}}>Create style</Pill>
       <label style={{cursor:'pointer',textDecoration:'underline'}}>Import JSON<input type="file" accept=".json,application/json" hidden disabled={busy}
@@ -11384,7 +11454,7 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
         {/* Body */}
         <div className="em-modal-body" style={{ overflowY:'auto', padding:'var(--space-12) var(--space-14) var(--space-16)', flex:1 }}>
 
-          {tab === 'notifications' && isAdmin && <NotificationSettings/>}
+          {tab === 'notifications' && isAdmin && <NotificationSettings devices={devices}/>}
           {tab === 'fleet' && (
             <>
               <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--muted)', marginBottom:'var(--space-10)', lineHeight:1.6 }}>

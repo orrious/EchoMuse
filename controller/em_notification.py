@@ -164,14 +164,57 @@ class Ring:
         self.enabled = False
         self.task = None
         self.wake = asyncio.Event()
+        self.test_config = self.test_id = self.test_timer = None
+
+    def start_test(self, style, audible, draft=None):
+        from uuid import uuid4
+
+        device = self.devices.get(self.server.device_id)
+        if not device or not device.led_anim_capable:
+            raise ValueError("Select a connected Dot with ring support.")
+        if self.enabled or self.broadcast or self.test_config:
+            raise ValueError("This Dot already has an active notification or test.")
+        if self.server.mic_muted or device.is_busy() or device.timer_alarm_ringing or device.speaker_busy:
+            raise ValueError("This Dot is muted or busy. Try again when it is idle.")
+        if audible and self.server.output_mute.muted:
+            raise ValueError("This Dot's speaker is muted.")
+        if type(audible) is not bool or not isinstance(style, str):
+            raise ValueError("Choose a pattern and audio setting.")
+        # Isolated snapshot. Never persist a test or alter the ESPHome switch.
+        config = Preferences()
+        config.data = config.validate(dict(draft if draft is not None else preferences.data,
+                                           style=style, enabled=True, audible=audible))
+        self.test_config = config
+        self.test_id = uuid4().hex
+        self.test_timer = asyncio.get_running_loop().call_later(15, self.stop_test, self.test_id)
+        self.arm_cue()
+        self.kick()
+        return self.test_id
+
+    def stop_test(self, token=None):
+        if not self.test_config or (token is not None and token != self.test_id):
+            return False
+        self.test_timer.cancel()
+        self.test_config = self.test_id = None
+        self.cue_pending = False
+        self.arrival_until = 0
+        self.kick()
+        return True
+
+    def kick(self):
+        self.wake.set()
+        if self.task is None or self.task.done():
+            self.task = asyncio.create_task(self.run())
 
     def arm_cue(self):
-        data = preferences.data
+        data = (self.test_config or preferences).data
         self.arrival_until = asyncio.get_running_loop().time() + 1.5 if data["enabled"] else 0
         self.cue_pending = data["enabled"] and data["audible"]
 
     def set_broadcast(self, enabled, *, announce=True):
         if enabled != self.broadcast:
+            if enabled:
+                self.stop_test()
             if enabled and announce:
                 self.arm_cue()
             else:
@@ -188,15 +231,14 @@ class Ring:
             tmp.write_text(style)
             tmp.replace(self.path)
             self.style = style
+        self.stop_test()
         if enabled and not self.enabled and not self.broadcast:
             self.arm_cue()
         if not enabled and not self.broadcast:
             self.cue_pending = False
             self.arrival_until = 0
         self.enabled = enabled
-        self.wake.set()
-        if self.task is None or self.task.done():
-            self.task = asyncio.create_task(self.run())
+        self.kick()
 
     async def run(self):
         while True:
@@ -206,7 +248,7 @@ class Ring:
                 await self.refresh()
             except Exception:
                 LOG.exception("Notification ring write failed on %s", self.server.device_id)
-            if not (self.enabled or self.broadcast) and not self.wake.is_set():
+            if not (self.enabled or self.broadcast or self.test_config) and not self.wake.is_set():
                 return
             try:
                 await asyncio.wait_for(self.wake.wait(), max(.02, started + self.delay - asyncio.get_running_loop().time()))
@@ -220,20 +262,20 @@ class Ring:
         if not device or not device.led_anim_capable:
             return
         owner, until = getattr(device, "notification_frame", (None, 0))
-        data = preferences.data
-        if not (data["enabled"] and (self.enabled or self.broadcast)) or self.server.mic_muted:
+        data = (self.test_config or preferences).data
+        if not (data["enabled"] and (self.enabled or self.broadcast or self.test_config)) or self.server.mic_muted:
             self.arrival_until = 0
             if owner is not None:
                 await self.send_frame(device, None, {"pattern": "off"}, 0)
             return
         if device.is_busy() or device.timer_alarm_ringing:
             return
-        style = data["style"] if self.broadcast else self.style
+        style = data["style"] if self.broadcast or self.test_config else self.style
         profile = data["phases"][style]
         arrival = now < self.arrival_until
         phase = "arrival" if arrival else "pending"
         ring = profile[phase] or style
-        pattern, colors, period = preferences.animation(ring)
+        pattern, colors, period = (self.test_config or preferences).animation(ring)
         frame = (phase, style, ring, pattern, colors, period)
         changed = owner != frame
         cycle = period / 1000 if pattern == "pulse" else 4
@@ -287,12 +329,12 @@ class Ring:
                  f"{frame[0]} {frame[2]}" if frame else "off")
 
     async def play_chime(self, device, name, level, period=0, late=0):
-        data = preferences.data
+        data = (self.test_config or preferences).data
         if not data["audible"] or name == "Silent":
             return
         pcm = CHIME_AUDIO[name] if level == 100 else QUIET_AUDIO[name, level]
-        if (not (self.enabled or self.broadcast) or not preferences.data["enabled"]
-                or not preferences.data["audible"] or self.server.mic_muted
+        if (not (self.enabled or self.broadcast or self.test_config) or not data["enabled"]
+                or not data["audible"] or self.server.mic_muted
                 or self.server.output_mute.muted or device.is_busy() or device.speaker_busy
                 or device.timer_alarm_ringing or self.devices.get(self.server.device_id) is not device):
             return

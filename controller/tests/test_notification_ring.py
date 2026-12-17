@@ -148,6 +148,45 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(play.await_count, 3)
             self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "off")
 
+    async def test_single_dot_isolation_and_preemption(self):
+        import em_notification as n
+        self.device.speaker_busy = 0
+        self.server.output_mute = SimpleNamespace(muted=False)
+        self.device.cancel_event = asyncio.Event()
+        other = AsyncMock()
+        self.ring.devices["other"] = SimpleNamespace(control_ws=SimpleNamespace(send=other))
+        original = json.dumps(n.preferences.data)
+        token = self.ring.start_test(n.CRITICAL, False)
+        await asyncio.sleep(.02)
+        self.assertFalse(self.ring.enabled or self.ring.broadcast)
+        self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["colors"], [[180,0,0]])
+        self.assertFalse(self.ring.stop_test("stale"))
+        with self.assertRaises(ValueError):
+            self.ring.start_test("Green pulse", False)
+        self.ring.set_broadcast(True)
+        self.assertFalse(self.ring.stop_test(token))
+        self.assertTrue(self.ring.broadcast)
+        self.ring.set_broadcast(False)
+        await asyncio.wait_for(self.ring.task, 1)
+        other.assert_not_called()
+        self.assertEqual(original, json.dumps(n.preferences.data))
+        self.assertFalse(self.ring.path.exists())
+
+    async def test_dot_draft_and_stop(self):
+        self.device.speaker_busy = 0
+        self.server.output_mute = SimpleNamespace(muted=False)
+        draft = dict(custom={"New":dict(pattern="pulse", colors=[[40,50,60]],periodMs=1200)})
+        token = self.ring.start_test("New", False, draft)
+        await asyncio.sleep(.02)
+        self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["colors"], [[40,50,60]])
+        self.assertTrue(self.ring.stop_test(token))
+        await asyncio.wait_for(self.ring.task, 1)
+        self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "off")
+        self.assertEqual(self.ring.style, "Yellow slow pulse")
+        self.server.mic_muted = True
+        with self.assertRaises(ValueError):
+            self.ring.start_test("Green pulse", False)
+
     def test_swell_tracks_ring(self):
         import em_notification as n
         from array import array

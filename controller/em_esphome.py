@@ -2381,6 +2381,7 @@ class DeviceESPhomeServer:
         log.info(f"[esphome.{self.device_id[-8:]}] Listening on {host}:{self.port}")
 
     async def stop(self) -> None:
+        self.ring.stop_test()
         if self.ring.broadcast:
             self.ring.set_broadcast(False)
         if self.ring.enabled:
