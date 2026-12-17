@@ -17,6 +17,8 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.prefs = notification.Preferences(self.root / "settings.json")
+        # Exercise upgrades from the original saved notification library.
+        self.prefs.data = self.prefs.validate(dict(self.prefs.data, style=notification.INFO, deleted=[]))
         self.enterContext(patch.object(notification, "preferences", self.prefs))
         self.server = SimpleNamespace(device_id="office", mic_muted=False)
         self.send = AsyncMock()
@@ -298,6 +300,7 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
     async def test_independent_phase_rings(self):
         from em_notification import Preferences
         prefs = Preferences()
+        prefs.data = prefs.validate(dict(prefs.data, style=notification.INFO, deleted=[]))
         key = "Yellow slow pulse"
         phase = dict(arrivalRing=dict(pattern="spin", colors=[[20,80,160],[10,20,30]],periodMs=90),
                      pendingRing=dict(pattern="pulse", colors=[[60,180,100]],periodMs=2700),
@@ -329,9 +332,9 @@ class NotificationPreferencesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             prefs = notification.Preferences(Path(folder) / "settings.json")
             self.assertEqual(set(prefs.options()), {
-                "Info", "Success", "Personal", "Reminder", "Warning", "Critical", "Attention",
+                "Critical",
                 "High", "Medium", "Low", "Minimum"})
-            self.assertEqual(prefs.data["phases"][notification.INFO]["level"], 1)
+            self.assertEqual(prefs.data["style"], notification.SN_STYLES["medium"])
             prefs.save(prefs.restore_pattern("Purple pulse"))
             prefs.save(dict(prefs.data, style="Purple pulse"))
             prefs.load()
@@ -359,6 +362,7 @@ class NotificationPreferencesTests(unittest.TestCase):
         from em_notification import Preferences, scaled_chime
         with tempfile.TemporaryDirectory() as folder:
             prefs = Preferences(Path(folder) / "settings.json")
+            prefs.data = prefs.validate(dict(prefs.data, style=notification.INFO, deleted=[]))
             key = "Yellow slow pulse"
             spec = dict(pattern="pulse", colors=[[25,120,45]], periodMs=2000)
             prefs.save(dict(prefs.data, labels={key:"Front door"}, overrides={key:spec},
@@ -386,6 +390,7 @@ class NotificationPreferencesTests(unittest.TestCase):
         from em_notification import Preferences
         with tempfile.TemporaryDirectory() as folder:
             prefs = Preferences(Path(folder) / "test.json")
+            prefs.data = prefs.validate(dict(prefs.data, style=notification.INFO, deleted=[]))
             key = "Yellow slow pulse"
             spec = dict(pattern="pulse", colors=[[25,120,45]], periodMs=2000)
             prefs.save(dict(prefs.data, custom={"Desk":spec},style="Desk",
@@ -413,6 +418,7 @@ class NotificationPreferencesTests(unittest.TestCase):
         from em_notification import ActiveNotifications, Preferences, CRITICAL, INFO
         with tempfile.TemporaryDirectory() as folder:
             prefs = Preferences(Path(folder) / "settings.json")
+            prefs.data = prefs.validate(dict(prefs.data, style=notification.INFO, deleted=[]))
             keys = [prefs.resolve(name) for name in
                     ("Critical", "Warning", "Attention", "Reminder", "Personal", "Info", "Success")]
             self.assertEqual([prefs.data["phases"][key]["priority"] for key in keys],

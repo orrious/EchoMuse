@@ -30,21 +30,19 @@ Use the automation below to restore outstanding household requests after restart
 ## Category switches
 
 Each notification has a switch on the **EchoMuse Controller** ESPHome device.
-Turn on **Notification Info** for a delivery, then **Notification Critical** for
+Turn on **Notification Medium** for a delivery, then **Notification Critical** for
 a failure. Both stay on. The red ring takes precedence on every compatible Dot.
 Turning off Critical resumes the pending yellow pulse without replaying its
-arrival. Turning off Info clears that request. Switching a category off does
+arrival. Turning off Medium clears that request. Switching a category off does
 not acknowledge a message in another application.
 
 | Category | Priority | Ring | Arrival | Pending audio | Auto-clear |
 | --- | ---: | --- | --- | --- | --- |
 | Critical | 100 | Fading red flash | Alarm | Repeating alarm | Off |
-| Warning | 80 | Orange pulse | Warning double | Silent | Off |
-| Attention | 60 | Cyan pulse | Attention double | Silent | 60 s |
-| Reminder | 50 | Slow blue pulse | Soft double | Silent | Off |
-| Personal | 40 | Slow purple pulse | Ripple | Silent | Off |
-| Info | 20 | Slow yellow pulse | Classic | Gentle pulse at 1% | Off |
-| Success | 10 | Green pulse | Rising third | Silent | 10 s |
+| High | 80 | Orange pulse | Warning double | Silent | Off |
+| Medium | 20 | Slow yellow pulse | Classic | Silent | Off |
+| Low | 15 | Blue pulse | Silent | Silent | Off |
+| Minimum | 5 | Slow blue pulse | Silent | Silent | Off |
 
 Use **Settings → Notifications → Edit** to change priority (0–100) and
 auto-clear seconds (0 keeps the switch active). The controller saves active
@@ -76,7 +74,7 @@ use device RGB (145, 75, 0) to compensate for green-heavy LEDs.
 ## Household example
 
 Use the [Supernotify inbox](https://github.com/orrious/supernotify/blob/9bc34cee8e3ca9b5ede16ee212d44af9cf0c0e7e/docs/usage/pending.md)
-for persistence and acknowledgment. The household delivery and automation both use the Info switch.
+for persistence and acknowledgment. The household delivery and automation both use the Medium switch.
 Keep the generic ring separate. It follows the shared default and can sound
 an alarm when Critical is selected.
 
@@ -90,7 +88,7 @@ supernotify:
       action: switch.turn_on
       inclusion: [explicit]
       target:
-        entity_id: switch.echomuse_controller_notification_info
+        entity_id: switch.echomuse_controller_notification_medium
 ```
 
 ```yaml
@@ -104,7 +102,7 @@ triggers:
   - trigger: homeassistant
     event: start
   - trigger: state
-    entity_id: switch.echomuse_controller_notification_info
+    entity_id: switch.echomuse_controller_notification_medium
     from: "unavailable"
     to: ["on", "off"]
 actions:
@@ -116,10 +114,10 @@ actions:
   - variables:
       desired: "{{ 'on' if inbox.notifications | selectattr('person','none') | list | count else 'off' }}"
   - condition: template
-    value_template: "{{ states('switch.echomuse_controller_notification_info') in ['on','off'] and not is_state('switch.echomuse_controller_notification_info', desired) }}"
+    value_template: "{{ states('switch.echomuse_controller_notification_medium') in ['on','off'] and not is_state('switch.echomuse_controller_notification_medium', desired) }}"
   - action: "switch.turn_{{ desired }}"
     target:
-      entity_id: switch.echomuse_controller_notification_info
+      entity_id: switch.echomuse_controller_notification_medium
 ```
 
 A successful delivery with `persistent: true` creates a pending message.
@@ -234,5 +232,5 @@ configured Arrival and Pending colors for that priority to all recipients.
 Each profile controls motion, speed, brightness, sounds and volumes. Critical
 shares the existing Critical profile. Minimum starts at 30% brightness.
 Steady red stays reserved for mute. The inbox controls when a private
-indicator clears. Household Info remains independent. See the
+indicator clears. Household Medium remains independent. See the
 [private indicator contract](NOTIFICATION_HANDOFF.md#private-indicators-from-supernotify).

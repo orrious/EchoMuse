@@ -24,22 +24,17 @@ turn it off. Turning it off does not acknowledge a message.
   Critical alone does not sound an alarm. Turning on the generic Notification
   Ring switch uses the selected default, which **can** sound that alarm.
 - The controller also exposes one switch per available notification. Use
-  `switch.echomuse_controller_notification_info` for a system-wide Info
+  `switch.echomuse_controller_notification_medium` for a system-wide Medium
   request. The category switches work independently of the picker. For household
-  messages, the live `echomuse_controller` delivery targets Info. Listen for `supernotify_inbox_changed` and query
+  messages, the live `echomuse_controller` delivery targets Medium. Listen for `supernotify_inbox_changed` and query
   `supernotify.get_pending_notifications`. Count only rows where `person` is
   null. Keep the household switch on until that count reaches zero. Never
   infer the inbox state from one acknowledgment or one delivery event.
-- Priority from highest to lowest is Critical 100, Warning 80, Attention 60,
-  Reminder 50, Personal 40, Info 20 and Success 10. A higher priority hides
-  the lower request. Clearing the winner resumes the pending phase of the next
-  request without a second arrival sound. Oldest category wins ties.
-  Success expires after 10 seconds and Attention after 60 seconds by default.
-  Auto-clear applies to category switches, including time spent hidden.
-- Critical flashes with a red fade and repeating synthesized alarm. Steady red
-  is reserved for microphone mute. Attention uses cyan. Info uses a yellow
-  pulse with synchronized pending audio at 1%. Audible notifications must be
-  enabled. Synthesized cues are approximations. No live alarm was used in testing.
+- The five profiles are Critical 100, High 80, Medium 20, Low 15 and Minimum 5.
+  Clearing the winner resumes the next pending ring without replaying arrival.
+  Ties favor the oldest request. Auto-clear defaults to off.
+- Critical flashes red with a repeating alarm. Steady red is reserved for mute.
+  Medium pulses yellow with silent pending audio.
 
 ## Code map
 
@@ -63,13 +58,13 @@ change color. ESPHome switch icons use Home Assistant's bell outline.
 `data/notification-settings.json` stores configuration. The independent
 `data/notification-active.json` stores active category requests and deadlines.
 Keep both outside Git. Do not use display labels as persistent keys. For
-example, Info uses `Yellow slow pulse` internally. Renaming changes the label.
+example, Medium uses `Supernotify · Medium` internally. Renaming changes the label.
 Changed option lists require ESPHome rediscovery. A temporary unavailable
 state is expected while clients reconnect.
 
 The live library was pruned using the built-in deletion logic. Fresh installs
-start with seven original categories plus High, Medium, Low and Minimum. Existing saved libraries retain
-their configuration. Legacy animations remain available for restore and older
+start with the five Supernotify profiles. Existing saved libraries retain
+their configuration. Legacy animations remain available internally for older
 phase references. Do not remove them from PRESETS without a migration.
 
 ## Verification and release status
@@ -110,7 +105,7 @@ Supernotify 2.22.0-beta.9 sends each private inbox priority to one editable
 EchoMuse notification. Critical reuses the original Critical profile. High,
 Medium, Low and Minimum have dedicated profiles. The stable keys in
 `SN_STYLES` keep bindings intact when a user renames a notification.
-Household messages still use the separate Info switch.
+Household messages still use the separate Medium switch.
 
 Open **Settings → Notifications → Edit**. **Override recipient color** is
 off by default on all five. When enabled, the selected notification's

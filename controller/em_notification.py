@@ -527,8 +527,8 @@ class Preferences:
     def __init__(self, path=Path("data/notification-settings.json")):
         self.path = path
         # Keep legacy animations available for restore and existing phase references.
-        self.data = self.validate(dict(enabled=True, style=INFO, custom={},
-                                       deleted=[k for k in PRESETS if k not in CATEGORIES]))
+        self.data = self.validate(dict(enabled=True, style=SN_STYLES["medium"], custom={},
+                                       deleted=[k for k in PRESETS if k not in SN_STYLES.values()]))
 
     def load(self):
         if self.path.exists():

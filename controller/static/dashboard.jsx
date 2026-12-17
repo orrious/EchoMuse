@@ -11043,6 +11043,7 @@ function NotificationSettings({devices}) {
   if (!cfg) return <div role="status">{note || 'Loading notification styles…'}</div>;
   const label = key => cfg.labels?.[key] || key;
   const deleted = cfg.deleted || [];
+  const restorable = deleted.filter(k=>Object.values(cfg.supernotify || {}).includes(k));
   const allKeys = [...Object.keys(cfg.presets),...Object.keys(cfg.custom)];
   const keys = allKeys.filter(k=>!deleted.includes(k));
   const remaining = keys.filter(k=>k!==cfg.style);
@@ -11359,9 +11360,9 @@ function NotificationSettings({devices}) {
         onChange={e=>{readFile(e.target.files[0]);e.target.value='';}}/></label>
       <a style={{color:'var(--text)'}} download={label(cfg.style)+'.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({name:label(cfg.style),...spec,sound,profile:standaloneProfile()},null,2))}>Export notification</a>
       {Array.isArray(selected) && <Pill disabled={locked} onClick={restore}>Restore default</Pill>}
-      {deleted.length>0 && <details style={{width:'100%'}}>
-        <summary style={{cursor:'pointer'}}>Deleted built-in notifications ({deleted.length})</summary>
-        {deleted.map(k=><div style={{...row,marginTop:8}} key={k}><span>{k}</span>
+      {restorable.length>0 && <details style={{width:'100%'}}>
+        <summary style={{cursor:'pointer'}}>Deleted built-in notifications ({restorable.length})</summary>
+        {restorable.map(k=><div style={{...row,marginTop:8}} key={k}><span>{k}</span>
           <Pill small disabled={locked} onClick={()=>changePatternList({restorePattern:k})}>Restore notification</Pill>
         </div>)}
       </details>}
