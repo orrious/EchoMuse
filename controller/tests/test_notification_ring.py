@@ -69,6 +69,36 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "off")
 
 
+    async def test_audio_once_per_activation(self):
+        import em_notification as n
+        from unittest.mock import patch
+        self.server.output_mute = SimpleNamespace(muted=False)
+        self.device.speaker_busy = 0
+        self.device.cancel_event = asyncio.Event()
+        play = AsyncMock()
+        with patch.dict(n.preferences.data, audible=True), patch.object(n, "play_pcm", play):
+            self.ring.set_broadcast(True)
+            await asyncio.sleep(.1)
+            self.device.notification_frame = (None, 0)
+            await self.ring.refresh()
+            play.assert_awaited_once()
+            self.assertEqual(len(play.await_args.args[1]), 48000)
+            self.ring.set_broadcast(False)
+            await self.ring.task
+            self.server.output_mute.muted = True
+            self.ring.configure(True, self.ring.style)
+            await asyncio.sleep(.1)
+            self.ring.configure(False, self.ring.style)
+            await self.ring.task
+            play.assert_awaited_once()
+
+    async def test_chime_library(self):
+        import em_notification as n
+        self.assertEqual(set(n.DEFAULT_CHIMES), set(n.PRESETS))
+        self.assertEqual(len(set(n.chime_pcm(k) for k in n.CHIMES)), len(n.CHIMES))
+        self.assertEqual(n.chime_pcm("Silent"), b"")
+
+
 class NotificationPreferencesTests(unittest.TestCase):
     def test_saved_styles_and_validation(self):
         from em_notification import Preferences
@@ -85,4 +115,4 @@ class NotificationPreferencesTests(unittest.TestCase):
             for bad in [dict(periodMs=1), dict(colors=[[999,0,0]]), dict(pattern="script")]:
                 with self.assertRaises(ValueError):
                     prefs.save(dict(data, custom={"Amber": dict(spec, **bad)}))
-            self.assertEqual(prefs.data, data)
+            self.assertEqual(prefs.data, restored.data)

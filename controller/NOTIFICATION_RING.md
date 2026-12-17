@@ -104,3 +104,15 @@ data:
   delivery_selection: fixed
   delivery: [desk_household, echomuse_controller]
 ```
+
+## Audible patterns
+
+In Settings → Notifications, choose a pattern and set **Sound for this pattern**.
+Preview in browser plays locally even when household audio is disabled.
+Enable **Audible notifications** to play a chime on the Echos. The audio
+switch defaults to off for existing and new installations. Choose Silent
+to opt a pattern out. Exported styles include the sound name.
+
+A new ring activation plays the selected cue once. A light refresh, a change
+to settings or another send while the switch stays on does not replay it.
+Busy and muted devices skip the chime. Playback uses each Echo's normal volume.

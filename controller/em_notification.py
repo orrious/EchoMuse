@@ -20,6 +20,43 @@ PRESETS = {
 }
 
 
+# Frequencies in Hz. The browser previews the same short note envelopes.
+CHIMES = {
+    "Silent": [],
+    "Silver bells": [784, 1047],
+    "Soft bell": [659],
+    "Rising third": [523, 659],
+    "Upward steps": [523, 659, 784],
+    "Double knock": [440, 440],
+    "Water drop": [988, 740],
+    "Ripple": [784, 988, 784],
+    "Twilight": [659, 523, 392],
+    "Bright bells": [1047, 1319],
+    "Low double": [330, 330],
+}
+DEFAULT_CHIMES = dict(zip(PRESETS, list(CHIMES)[1:], strict=True))
+
+
+def chime_pcm(name):
+    """48 kHz mono signed PCM. Short fades avoid clicks between notes."""
+    from array import array
+    import math
+    import sys
+
+    samples = array("h")
+    for hz in CHIMES[name]:
+        for i in range(12000):
+            t = i / 48000
+            gain = min(1, t / .012, (.25 - t) / .22)
+            samples.append(round(3600 * gain * math.sin(math.tau * hz * t)))
+    if sys.byteorder != "little":
+        samples.byteswap()
+    return samples.tobytes()
+
+
+CHIME_AUDIO = {name: chime_pcm(name) for name in CHIMES}
+
+
 class Ring:
     def __init__(self, server, devices, root=Path("data")):
         self.server = server
@@ -31,13 +68,22 @@ class Ring:
             saved = self.path.read_text().strip()
             if saved in PRESETS:
                 self.style = saved
+        self.cue_pending = False
         self.broadcast = False
         self.enabled = False
         self.task = None
         self.wake = asyncio.Event()
 
-    def set_broadcast(self, enabled):
+    def arm_cue(self):
+        data = preferences.data
+        self.cue_pending = data["enabled"] and data["audible"]
+
+    def set_broadcast(self, enabled, *, announce=True):
         if enabled != self.broadcast:
+            if enabled and announce:
+                self.arm_cue()
+            else:
+                self.cue_pending = False
             self.broadcast = enabled
             self.configure(self.enabled, self.style)
 
@@ -49,6 +95,10 @@ class Ring:
             tmp.write_text(style)
             tmp.replace(self.path)
             self.style = style
+        if enabled and not self.enabled and not self.broadcast:
+            self.arm_cue()
+        if not enabled and not self.broadcast:
+            self.cue_pending = False
         self.enabled = enabled
         self.wake.set()
         if self.task is None or self.task.done():
@@ -69,6 +119,7 @@ class Ring:
                 pass
 
     async def refresh(self):
+        play, self.cue_pending = self.cue_pending, False
         device = self.devices.get(self.server.device_id)
         if not device or not device.led_anim_capable:
             return
@@ -82,7 +133,7 @@ class Ring:
             style = preferences.data["style"] if self.broadcast else self.style
             pattern, colors, period = preferences.animation() if self.broadcast else PRESETS[style]
             frame = (style, pattern, colors, period)
-            if owner == frame and now < until:
+            if not play and owner == frame and now < until:
                 return
             anim = dict(pattern=pattern, colors=colors, periodMs=period, ttlSec=25)
         elif owner is None:
@@ -94,6 +145,27 @@ class Ring:
             device.notification_frame = (owner, 0)
             raise
         LOG.info("[%s] Notification ring sent: %s", self.server.device_id, style or "off")
+        if play and style:
+            await self.play_chime(device, style)
+
+    async def play_chime(self, device, style):
+        data = preferences.data
+        name = data["sounds"].get(style, "Silent")
+        if not data["audible"] or name == "Silent":
+            return
+        pcm = CHIME_AUDIO[name]
+        if (not (self.enabled or self.broadcast) or not preferences.data["enabled"]
+                or not preferences.data["audible"] or self.server.mic_muted
+                or self.server.output_mute.muted or device.is_busy() or device.speaker_busy
+                or device.timer_alarm_ringing or self.devices.get(self.server.device_id) is not device):
+            return
+        device.cancel_event.clear()
+        await play_pcm(device, pcm)
+
+
+async def play_pcm(device, pcm):
+    import em_playback
+    await em_playback.run_post_turn_playback(device, pcm)
 
 
 class Preferences:
@@ -101,7 +173,7 @@ class Preferences:
 
     def __init__(self, path=Path("data/notification-settings.json")):
         self.path = path
-        self.data = dict(enabled=True, style=next(iter(PRESETS)), custom={})
+        self.data = self.validate(dict(enabled=True, style=next(iter(PRESETS)), custom={}))
 
     def load(self):
         if self.path.exists():
@@ -143,7 +215,18 @@ class Preferences:
         style = data.get("style")
         if not isinstance(style, str) or (style not in PRESETS and style not in clean):
             raise ValueError("Select a valid notification style.")
-        return dict(enabled=data["enabled"], style=style, custom=clean)
+        audible = data.get("audible", False)
+        sounds = data.get("sounds", {})
+        if type(audible) is not bool or not isinstance(sounds, dict):
+            raise ValueError("Invalid audio settings.")
+        choices = {}
+        for key in [*PRESETS, *clean]:
+            cue = sounds.get(key, DEFAULT_CHIMES.get(key, "Soft bell"))
+            if not isinstance(cue, str) or cue not in CHIMES:
+                raise ValueError("Choose a supported chime.")
+            choices[key] = cue
+        return dict(enabled=data["enabled"], style=style, custom=clean,
+                    audible=audible, sounds=choices)
 
     def save(self, data):
         clean = self.validate(data)

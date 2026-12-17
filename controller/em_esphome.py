@@ -2665,7 +2665,7 @@ async def _register_device_server(device_id: str, label: str | None) -> DeviceES
         server.set_capabilities(caps)
     _servers[device_id] = server
     if _controller.enabled:
-        server.ring.set_broadcast(True)
+        server.ring.set_broadcast(True, announce=False)
 
     # mDNS registration — _esphomelib._tcp, one per device port,
     # same pattern as the controller's own _emcontroller._tcp service.
@@ -3050,7 +3050,7 @@ async def device_connected(
     if server._server is not None:
         log.debug(f"[esphome.{device_id[-8:]}] device_connected: port {server.port} already listening")
         return
-    server.ring.set_broadcast(_controller.enabled)
+    server.ring.set_broadcast(_controller.enabled, announce=False)
     await server.start(host)
     log.info(f"[esphome.{device_id[-8:]}] ESPHome port {server.port} up (device connected)")
 

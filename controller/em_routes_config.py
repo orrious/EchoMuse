@@ -141,4 +141,5 @@ async def _notifications(request):
             em_esphome._controller.save(await em_http.json_body(request), publish=True)
         except ValueError as exc:
             return em_http.error("invalid_style", str(exc), 400)
-    return em_http.ok(dict(em_notification.preferences.data, presets=em_notification.PRESETS))
+    return em_http.ok(dict(em_notification.preferences.data, presets=em_notification.PRESETS,
+                            chimes=em_notification.CHIMES))
