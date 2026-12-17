@@ -11023,7 +11023,6 @@ function NotificationSettings({devices}) {
   const fail = e => setNote(e.error || e.message || 'Unable to save settings.');
   useEffect(() => { API.get(url).then(setCfg).catch(fail); }, []);
   const [target,setTarget] = useState('');
-  const [includeSound,setIncludeSound] = useState(false);
   const [running,setRunning] = useState(null);
   const [sending,setSending] = useState(false);
   const [seconds,setSeconds] = useState(0);
@@ -11107,7 +11106,7 @@ function NotificationSettings({devices}) {
         return;
       }
       if (target) {
-        const body={device_id:target,style:cfg.style,audible:includeSound,phase};
+        const body={device_id:target,style:cfg.style,audible:true,phase};
         if (edit) {
           const draft=draftConfig();
           body.style=draft.style;
@@ -11235,7 +11234,7 @@ function NotificationSettings({devices}) {
       @media(prefers-reduced-motion:reduce){.em-ring-example{animation:none!important}}`}</style>
     <Toggle label="Enable notifications" sub="Show notification rings on all compatible Echos. Turning this off keeps pending messages."
       disabled={locked || !!edit} value={cfg.enabled} onChange={enabled=>save({enabled})}/>
-    <Toggle label="Audible notifications" sub="Play arrival and repeating pending sounds. Device previews use their own sound setting."
+    <Toggle label="Audible notifications" sub="Play arrival and repeating pending sounds. Previews always use the configured sounds and volumes."
       disabled={locked || !!edit} value={cfg.audible} onChange={audible=>save({audible})}/>
     <div style={{...row,background:'var(--card)',padding:18,borderRadius:16,gap:22}}>
       <div style={{background:'#171b22',borderRadius:'50%',padding:8}}>
@@ -11261,7 +11260,7 @@ function NotificationSettings({devices}) {
           }}><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M3 10h14" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg></button>}
           <div style={{display:'flex',alignItems:'center',height:38}}>{!edit && <Pill small disabled={locked} onClick={()=>{setEdit({...spec,original:cfg.style,name:label(cfg.style),sound,profile:standaloneProfile()});setNote('');}}>Edit</Pill>}</div>
           <label style={{gridColumn:1}}>Preview device
-            <select style={{...field,width:'100%',marginTop:6}} disabled={locked} value={target} onChange={e=>{setTarget(e.target.value);setIncludeSound(false);setNote('');}}>
+            <select style={{...field,width:'100%',marginTop:6}} disabled={locked} value={target} onChange={e=>{setTarget(e.target.value);setNote('');}}>
               <option value="">This browser</option>
               {dots.map(d=><option key={d.device_id} value={d.device_id} disabled={!d.connected}>{d.label||d.device_id}{d.connected?'':' (offline)'}</option>)}
             </select>
@@ -11274,7 +11273,6 @@ function NotificationSettings({devices}) {
           </button>
           {running && <span style={{lineHeight:'38px'}}>{seconds}s</span>}
         </div>
-          {target && <label><input type="checkbox" checked={includeSound} disabled={locked} onChange={e=>setIncludeSound(e.target.checked)}/> Include sound</label>}
         <small style={{color:'var(--muted)'}}>Priority {profile.priority??20} · {profile.autoClear?'Clears after '+profile.autoClear+' seconds':'Until cleared'}. Higher priority displays first.</small>
       </div>
     </div>

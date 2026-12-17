@@ -180,8 +180,8 @@ Choose This browser or a connected Dot. Offline Dots appear disabled. Preview
 notification plays arrival and pending for 15 seconds. Preview arrival and Preview
 pending use the same destination. Stop preview ends playback early.
 
-A Dot preview is silent unless Include sound is checked. This affects only
-the preview, independently of household audio. The device still honors mute.
+Browser and Dot previews always use the configured sounds and volumes, even
+when household audio is off. Silent phases, zero volume and device mute still apply.
 The preview uses the current pattern or unsaved draft. It never creates an
 inbox entry or changes the saved pattern. Selecting a new Notification
 itself still changes the household default.

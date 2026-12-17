@@ -188,7 +188,7 @@ async def _test_notification(request):
     if "draft" in data and not isinstance(data["draft"], dict):
         return em_http.error("invalid_draft", "Invalid style.", 400)
     try:
-        token = server.ring.start_test(data.get("style"), data.get("audible", False),
+        token = server.ring.start_test(data.get("style"), True,
                                        data.get("draft"), data.get("phase", "both"))
     except ValueError as exc:
         return em_http.error("test_unavailable", str(exc), 400)
