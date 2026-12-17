@@ -2381,6 +2381,8 @@ class DeviceESPhomeServer:
         log.info(f"[esphome.{self.device_id[-8:]}] Listening on {host}:{self.port}")
 
     async def stop(self) -> None:
+        if self.ring.broadcast:
+            self.ring.set_broadcast(False)
         if self.ring.enabled:
             self.ring.configure(False, self.ring.style)
         # Detach state up front so a device reconnect during the await below
@@ -2443,6 +2445,130 @@ _pending_caps: dict[str, list[str]] = {}
 _azc: Optional[AsyncZeroconf] = None
 
 
+ENABLE_KEY = 9
+
+
+class ControllerProtocol(SatelliteServerProtocol):
+    """A notification endpoint, with no microphone or voice pipeline."""
+
+    def __init__(self, fleet):
+        super().__init__(server_name="echomuse-controller", log_name="esphome.controller")
+        self.fleet = fleet
+        self._disconnected_hook = fleet.disconnected
+
+    def handle_message(self, msg):
+        if isinstance(msg, api_pb2.DeviceInfoRequest):
+            yield api_pb2.DeviceInfoResponse(
+                name=self.server_name, friendly_name="EchoMuse Controller",
+                mac_address=self.fleet.mac, manufacturer="EchoMuse",
+                model="Controller", project_name="EchoMuse.Controller",
+                project_version=ESPHOME_PROJECT_VERSION)
+        elif isinstance(msg, api_pb2.ListEntitiesRequest):
+            yield api_pb2.ListEntitiesSwitchResponse(
+                key=RING_KEY, object_id="notification_ring",
+                name="Notification Ring", icon="mdi:bell-ring")
+            yield api_pb2.ListEntitiesSwitchResponse(
+                key=ENABLE_KEY, object_id="notifications_enabled",
+                name="Notifications Enabled", icon="mdi:bell-check")
+            yield api_pb2.ListEntitiesSelectResponse(
+                key=STYLE_KEY, object_id="notification_pattern",
+                name="Notification Pattern", icon="mdi:palette",
+                options=em_notification.preferences.options())
+            yield api_pb2.ListEntitiesDoneResponse()
+        elif isinstance(msg, api_pb2.SubscribeStatesRequest):
+            yield api_pb2.SwitchStateResponse(key=RING_KEY, state=self.fleet.enabled)
+            yield from self.settings_states()
+        elif isinstance(msg, api_pb2.SelectCommandRequest) and msg.key == STYLE_KEY:
+            prefs = em_notification.preferences
+            if msg.state in prefs.options():
+                self.fleet.save(dict(prefs.data, style=msg.state))
+            yield from self.settings_states()
+        elif isinstance(msg, api_pb2.SwitchCommandRequest) and msg.key == ENABLE_KEY:
+            self.fleet.save(dict(em_notification.preferences.data, enabled=msg.state))
+            yield from self.settings_states()
+        elif isinstance(msg, api_pb2.SwitchCommandRequest) and msg.key == RING_KEY:
+            self.fleet.set_enabled(msg.state)
+            yield api_pb2.SwitchStateResponse(key=RING_KEY, state=self.fleet.enabled)
+        else:
+            yield _HANDLED
+
+
+    def settings_states(self):
+        data = em_notification.preferences.data
+        yield api_pb2.SwitchStateResponse(key=ENABLE_KEY, state=data["enabled"])
+        yield api_pb2.SelectStateResponse(key=STYLE_KEY, state=data["style"])
+
+
+class ControllerEndpoint:
+    def __init__(self):
+        self.client = self.listener = self.info = None
+        self.enabled = False
+
+    def save(self, data, publish=False):
+        prefs = em_notification.preferences
+        old = prefs.options()
+        prefs.save(data)
+        for server in _servers.values():
+            if server.ring.broadcast or server.ring.enabled:
+                server.ring.wake.set()
+        if publish and self.client:
+            if old != prefs.options():
+                # ESPHome enumerates options only during the handshake.
+                self.client.close()
+            else:
+                self.client._send_many(list(self.client.settings_states()))
+
+    def disconnected(self, client):
+        if self.client is client:
+            self.client = None
+
+    def connect(self):
+        if self.client is not None:
+            return _RejectProtocol()
+        self.client = ControllerProtocol(self)
+        return self.client
+
+    def set_enabled(self, enabled):
+        self.enabled = enabled
+        for server in _servers.values():
+            server.ring.set_broadcast(enabled)
+
+    async def start(self, host):
+        from pathlib import Path
+        from uuid import uuid4
+
+        em_notification.preferences.load()
+        identity = Path("data/controller-esphome-id")
+        if not identity.exists():
+            identity.write_text(uuid4().hex)
+        self.mac = db.esphome_mac_for(identity.read_text().strip())
+        port = db._esphome_port_base() - 1
+        self.listener = await serve(self.connect, host, port)
+        info = _make_device_mdns_info("controller", "EchoMuse Controller", port, self.mac)
+        await _azc.async_register_service(info, allow_name_change=True)
+        self.info = info
+        log.info("Controller ESPHome notifications listening on %s:%s", host, port)
+
+    async def stop(self):
+        self.set_enabled(False)
+        if self.client:
+            self.client.close()
+            self.client = None
+        if self.listener:
+            self.listener.close()
+            await self.listener.wait_closed()
+            self.listener = None
+        if self.info and _azc:
+            try:
+                await _azc.async_unregister_service(self.info)
+            except Exception:
+                log.exception("Cannot unregister controller mDNS")
+            self.info = None
+
+
+_controller = ControllerEndpoint()
+
+
 async def start_esphome_servers(
     devices: dict,   # device_id → em_controller.Device
     host: str = "0.0.0.0",
@@ -2471,6 +2597,10 @@ async def start_esphome_servers(
     for row in approved:
         await _register_device_server(row["device_id"], row["label"])
 
+    try:
+        await _controller.start(host)
+    except Exception:
+        log.exception("Cannot advertise controller notification endpoint")
     log.info(f"ESPHome servers ready ({len(_servers)} device(s))")
 
 
@@ -2534,6 +2664,8 @@ async def _register_device_server(device_id: str, label: str | None) -> DeviceES
     if caps:
         server.set_capabilities(caps)
     _servers[device_id] = server
+    if _controller.enabled:
+        server.ring.set_broadcast(True)
 
     # mDNS registration — _esphomelib._tcp, one per device port,
     # same pattern as the controller's own _emcontroller._tcp service.
@@ -2555,6 +2687,7 @@ async def stop_esphome_servers() -> None:
     """Stop all ESPHome API servers and deregister mDNS services."""
     global _azc
 
+    await _controller.stop()
     for device_id, server in list(_servers.items()):
         if server._mdns_info and _azc:
             try:
@@ -2917,6 +3050,7 @@ async def device_connected(
     if server._server is not None:
         log.debug(f"[esphome.{device_id[-8:]}] device_connected: port {server.port} already listening")
         return
+    server.ring.set_broadcast(_controller.enabled)
     await server.start(host)
     log.info(f"[esphome.{device_id[-8:]}] ESPHome port {server.port} up (device connected)")
 
@@ -3198,7 +3332,7 @@ def _make_device_mdns_info(device_id: str, label: str, port: int,
         port=port,
         properties={
             "version": ESPHOME_PROJECT_VERSION,
-            "friendly_name": f"{label} Voice Assistant",
+            "friendly_name": label if device_id == "controller" else f"{label} Voice Assistant",
             # mac is MANDATORY for HA discovery: the ESPHome config flow's
             # zeroconf step aborts (reason "mdns_missing_mac") when the TXT
             # record lacks it — devices advertised without it never produce
@@ -3209,7 +3343,7 @@ def _make_device_mdns_info(device_id: str, label: str, port: int,
             # required to agree, and nothing reports it if they stop.
             "mac": mac.replace(":", "").lower(),
             "network": "ethwifi",
-            "project_name": f"EchoMuse.{device_model(device_id)}",
+            "project_name": "EchoMuse.Controller" if device_id == "controller" else f"EchoMuse.{device_model(device_id)}",
             "project_version": ESPHOME_PROJECT_VERSION,
         },
         server=f"{svc_name}.local.",

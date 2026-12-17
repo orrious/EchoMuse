@@ -52,3 +52,37 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.ring.task, 2)
         self.assertEqual(Ring(self.server, {}, self.root).style, "Green pulse")
         self.send.assert_not_called()
+
+    async def test_broadcast_preserves_local_intent(self):
+        self.ring.set_broadcast(True)
+        await self.ring.refresh()
+        self.assertFalse(self.ring.enabled)
+        self.send.assert_awaited_once()
+        self.ring.configure(True, "Green pulse")
+        self.ring.set_broadcast(False)
+        await self.ring.refresh()
+        self.assertTrue(self.ring.enabled)
+        self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["colors"],
+                         PRESETS["Green pulse"][1])
+        self.ring.configure(False, self.ring.style)
+        await asyncio.wait_for(self.ring.task, 2)
+        self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "off")
+
+
+class NotificationPreferencesTests(unittest.TestCase):
+    def test_saved_styles_and_validation(self):
+        from em_notification import Preferences
+        with tempfile.TemporaryDirectory() as folder:
+            prefs = Preferences(Path(folder) / "test.json")
+            spec = dict(pattern="pulse", colors=[[80, 55, 0]], periodMs=1600)
+            data = dict(enabled=False, style="Amber", custom={"Amber": spec})
+            prefs.save(data)
+            restored = Preferences(prefs.path)
+            restored.load()
+            self.assertIn("Amber", restored.options())
+            self.assertEqual(restored.animation(), ("pulse", [[80, 55, 0]], 1600))
+            self.assertFalse(restored.data["enabled"])
+            for bad in [dict(periodMs=1), dict(colors=[[999,0,0]]), dict(pattern="script")]:
+                with self.assertRaises(ValueError):
+                    prefs.save(dict(data, custom={"Amber": dict(spec, **bad)}))
+            self.assertEqual(prefs.data, data)

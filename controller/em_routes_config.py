@@ -27,6 +27,8 @@ log = logging.getLogger("echomuse.api")
 
 
 def register(app: web.Application) -> None:
+    app.router.add_get("/api/notifications", _notifications)
+    app.router.add_post("/api/notifications", _notifications)
     app.router.add_get("/api/global/config",   _get_global_config)
     app.router.add_post("/api/global/config",  _post_global_config)
 
@@ -127,3 +129,16 @@ async def _post_global_config(request: web.Request) -> web.Response:
             await em_ble_proxy.reconcile(row["device_id"])
 
     return em_http.ok({"config": config, "pushed_to": pushed})
+
+
+@auth.require_admin
+async def _notifications(request):
+    import em_esphome
+    import em_notification
+
+    if request.method == "POST":
+        try:
+            em_esphome._controller.save(await em_http.json_body(request), publish=True)
+        except ValueError as exc:
+            return em_http.error("invalid_style", str(exc), 400)
+    return em_http.ok(dict(em_notification.preferences.data, presets=em_notification.PRESETS))

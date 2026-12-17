@@ -1,5 +1,34 @@
 # Notification ring
 
+## Controller broadcasts
+
+Open Settings → Notifications as an administrator. Enable notifications, choose
+a controller pattern, or use Create style to start from the current selection.
+Import JSON opens a preview. Save and select adds the style to the controller
+and refreshes its ESPHome connection. Export style downloads a single style.
+For example, save this as amber.json and import it.
+
+```json
+{"name":"Amber","pattern":"pulse","colors":[[140,80,0]],"periodMs":2800}
+```
+
+The controller advertises an independent ESPHome endpoint on TCP 16000
+(one below EM_ESPHOME_PORT_BASE). Allow access only from trusted clients on
+your home network. Add EchoMuse Controller via ESPHome discovery in HA.
+
+- Notifications Enabled controls whether rings may light. A pending request
+  resumes if re-enabled before it is cleared.
+- Notification Pattern selects the shared style, including imported styles.
+- Notification Ring broadcasts to all compatible devices, including those
+  reconnecting during a notification. Turn it off to release the broadcast.
+  This switch reports the requested state. Individual switches retain their
+  own requests. Controller broadcasts take precedence while active.
+
+The style library and settings persist in the controller data directory.
+Use the automation below to restore outstanding household requests after restart.
+
+## Individual controls
+
 On a satellite supporting led_anim, open its Home Assistant device page.
 Notification Pattern saves the choice per device in the controller data directory.
 Notification Ring turns the selected light on or off silently. Yellow slow pulse
@@ -17,7 +46,7 @@ Enable acknowledgment events in Notification Desk for signed-in Supernotify ackn
 ```yaml
 supernotify:
   delivery:
-    desk_office:
+    desk_household:
       transport: generic
       action: notification_desk.create
       inclusion: [explicit]
@@ -28,16 +57,16 @@ supernotify:
         notification_id: "{{ notification_id }}"
         audience: household
         priority: "{{ notification_priority }}"
-    echomuse_office:
+    echomuse_controller:
       transport: generic
       action: switch.turn_on
       inclusion: [explicit]
       target:
-        entity_id: switch.office_office_voice_assistant_notification_ring
+        entity_id: switch.echomuse_controller_notification_ring
 ```
 
 ```yaml
-alias: Office EchoMuse notification ring
+alias: EchoMuse Controller notification ring
 mode: restart
 trace:
   stored_traces: 0
@@ -47,10 +76,9 @@ triggers:
   - trigger: homeassistant
     event: start
   - trigger: state
-    entity_id: switch.office_office_voice_assistant_notification_ring
+    entity_id: switch.echomuse_controller_notification_ring
+    from: "unavailable"
     to: ["on", "off"]
-  - trigger: time_pattern
-    minutes: "/1"
 actions:
   - delay:
       seconds: 1
@@ -60,10 +88,10 @@ actions:
   - variables:
       desired: "{{ 'on' if inbox.notifications | selectattr('audience','eq','household') | list | count else 'off' }}"
   - condition: template
-    value_template: "{{ states('switch.office_office_voice_assistant_notification_ring') in ['on','off'] and not is_state('switch.office_office_voice_assistant_notification_ring', desired) }}"
+    value_template: "{{ states('switch.echomuse_controller_notification_ring') in ['on','off'] and not is_state('switch.echomuse_controller_notification_ring', desired) }}"
   - action: "switch.turn_{{ desired }}"
     target:
-      entity_id: switch.office_office_voice_assistant_notification_ring
+      entity_id: switch.echomuse_controller_notification_ring
 ```
 
 Send both deliveries together. Acknowledge the returned id using
@@ -74,5 +102,5 @@ action: supernotify.notify
 data:
   message: A household reminder
   delivery_selection: fixed
-  delivery: [desk_office, echomuse_office]
+  delivery: [desk_household, echomuse_controller]
 ```

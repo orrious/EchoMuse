@@ -11003,6 +11003,101 @@ function DeployAllModal({ release, devices, deployState, onStarted, onDismiss, o
 // ─── SettingsPanel ─────────────────────────────────────────────────────────────
 // Gear icon → modal with two tabs: Fleet Config and Account.
 
+function NotificationSettings() {
+  const [cfg, setCfg] = useState(null);
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [edit, setEdit] = useState(null);
+  const url = '/api/notifications';
+  const fail = e => setNote(e.error || e.message || 'Unable to save settings.');
+  useEffect(() => { API.get(url).then(setCfg).catch(fail); }, []);
+  if (!cfg) return <div role="status">{note || 'Loading notification styles…'}</div>;
+  const selected = cfg.presets[cfg.style];
+  const spec = edit || (Array.isArray(selected)
+    ? {pattern:selected[0], colors:selected[1], periodMs:selected[2]} : cfg.custom[cfg.style]);
+  const field = {padding:'9px 12px', maxWidth:'100%', minWidth:0, color:'var(--text)', background:'var(--card)', border:'1px solid var(--border-hard)', borderRadius:8};
+  const row = {display:'flex', alignItems:'center', flexWrap:'wrap', gap:12};
+  const hex = rgb => '#' + rgb.map(n=>n.toString(16).padStart(2,'0')).join('');
+  async function save(changes) {
+    setBusy(true); setNote('');
+    try {
+      const updated = await API.post(url, {...cfg, ...changes});
+      setCfg(updated); setEdit(null); setNote('Saved to EchoMuse Controller.');
+    } catch(e) { fail(e); } finally { setBusy(false); }
+  }
+  async function readFile(file) {
+    if (!file) return;
+    try {
+      if (file.size > 32768) throw Error('Use a style file under 32 KB.');
+      const {name,pattern,colors,periodMs} = JSON.parse(await file.text());
+      if (typeof name !== 'string' || !['pulse','spin','rotate','solid'].includes(pattern) ||
+          !Array.isArray(colors) || colors.length < 1 || colors.length > 12 ||
+          !colors.every(c=>Array.isArray(c) && c.length===3 && c.every(v=>Number.isInteger(v)&&v>=0&&v<=255)) ||
+          !Number.isInteger(periodMs)) throw Error('Choose an EchoMuse style JSON file.');
+      setEdit({name,pattern,colors,periodMs}); setNote('Review the imported style, then save.');
+    } catch(e) { fail(e); }
+  }
+  const duration = Math.max(400,Math.min(10000,spec.periodMs || 1000));
+  const rotating = ['spin','rotate'].includes(spec.pattern);
+  const collision = edit && [...Object.keys(cfg.presets),...Object.keys(cfg.custom)]
+    .some(n=>n.toLowerCase()===edit.name.trim().toLowerCase());
+  return <div style={{display:'grid',gap:18,color:'var(--text)'}}>
+    <style>{`@keyframes emRingRotate{to{transform:rotate(360deg)}} @keyframes emRingPulse{50%{opacity:.12}}
+      @media(prefers-reduced-motion:reduce){.em-ring-example{animation:none!important}}`}</style>
+    <Toggle label="Enable notifications" sub="Show notification rings on all compatible Echos. Turning this off keeps pending messages."
+      disabled={busy} value={cfg.enabled} onChange={enabled=>save({enabled})}/>
+    <div style={{...row,background:'var(--card)',padding:18,borderRadius:16,gap:22}}>
+      <div style={{background:'#171b22',borderRadius:'50%',padding:8}}>
+        <svg className="em-ring-example" width="106" height="106" viewBox="0 0 100 100" aria-label="Ring preview"
+          style={{display:'block',animation:rotating?'emRingRotate '+(Math.max(50,Math.min(10000,spec.periodMs))*12)+'ms steps(12) infinite':spec.pattern==='pulse'?'emRingPulse '+duration+'ms ease-in-out infinite':'none'}}>
+          {Array.from({length:12},(_,i)=><circle key={i} cx="50" cy="9" r="6" transform={'rotate('+i*30+' 50 50)'}
+            fill={spec.pattern==='spin' && i!==0 && i!==11?'#343944':hex(spec.colors[i%spec.colors.length])}/>)}
+        </svg>
+      </div>
+      <div style={{flex:'1 1 220px',display:'grid',gap:10}}>
+        <SectionLabel>{edit?'Style preview':'Controller pattern'}</SectionLabel>
+        {!edit && <select aria-label="Controller pattern" style={field} disabled={busy} value={cfg.style}
+          onChange={e=>save({style:e.target.value})}>
+          {[...Object.keys(cfg.presets),...Object.keys(cfg.custom)].map(n=><option key={n}>{n}</option>)}
+        </select>}
+        <div style={{color:'var(--muted)',fontSize:13}}>Home Assistant uses this pattern for controller broadcasts. Individual Echos keep their own settings.</div>
+      </div>
+    </div>
+    {!edit ? <div style={row}>
+      <Pill accent disabled={busy} onClick={()=>{setEdit({...spec,name:''});setNote('');}}>Create style</Pill>
+      <label style={{cursor:'pointer',textDecoration:'underline'}}>Import JSON<input type="file" accept=".json,application/json" hidden disabled={busy}
+        onChange={e=>{readFile(e.target.files[0]);e.target.value='';}}/></label>
+      <a style={{color:'var(--text)'}} download={cfg.style+'.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({name:cfg.style,...spec},null,2))}>Export style</a>
+      {!Array.isArray(selected) && <Pill danger disabled={busy} onClick={()=>{
+        if (!window.confirm('Delete '+cfg.style+' and restore the yellow pulse?')) return;
+        const custom={...cfg.custom}; delete custom[cfg.style]; save({custom,style:'Yellow slow pulse'});
+      }}>Delete style</Pill>}
+    </div> : <>
+      <div style={row}>
+        <input style={field} placeholder="Style name" aria-label="Style name" maxLength={40} value={edit.name} onChange={e=>setEdit({...edit,name:e.target.value})}/>
+        <select aria-label="Animation" style={field} value={edit.pattern} onChange={e=>{
+          const pattern=e.target.value;
+          setEdit({...edit,pattern,periodMs:pattern==='pulse'?3000:pattern==='solid'?0:120,
+            colors:pattern==='spin'?[edit.colors[0],edit.colors[1]||[20,20,20]]:edit.colors});
+        }}>{['solid','pulse','spin','rotate'].map(p=><option key={p} value={p}>{p[0].toUpperCase()+p.slice(1)}</option>)}</select>
+        {edit.pattern!=='solid' && <label>{rotating?'Step':'Cycle'} (ms) <input style={{...field,width:90}} type="number" min={rotating?50:400} max={10000} value={edit.periodMs} onChange={e=>setEdit({...edit,periodMs:Number(e.target.value)})}/></label>}
+      </div>
+      <div style={row}>{edit.colors.map((c,i)=><input key={i} type="color" aria-label={'Color '+(i+1)} value={hex(c)} onChange={e=>{
+        const colors=[...edit.colors]; colors[i]=e.target.value.slice(1).match(/../g).map(s=>parseInt(s,16));setEdit({...edit,colors});
+      }}/>)}
+      {edit.pattern!=='spin' && <>
+        <Pill small disabled={edit.colors.length>=12} onClick={()=>setEdit({...edit,colors:[...edit.colors,[25,100,170]]})}>Add color</Pill>
+        <Pill small disabled={edit.colors.length===1} onClick={()=>setEdit({...edit,colors:edit.colors.slice(0,-1)})}>Remove last</Pill>
+      </>}</div>
+      <div style={row}><Pill accent disabled={busy || collision || !edit.name.trim()} onClick={()=>{
+        const {name,...style}=edit;save({style:name.trim(),custom:{...cfg.custom,[name.trim()]:style}});
+      }}>Save and select</Pill><Pill disabled={busy} onClick={()=>{setEdit(null);setNote('');}}>Cancel</Pill>
+      {collision && <span>Choose a new name.</span>}</div>
+    </>}
+    <div role="status" style={{color:'var(--muted)'}}>{busy?'Saving…':note}</div>
+  </div>;
+}
+
 function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, isAdmin,
                         emosFleet = true, devices = [] }) {
   const overrides = fleetOverrides(devices);
@@ -11170,8 +11265,8 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
   // System is admin-only because both its endpoints are. Kept separate from
   // Config, which is device config pushed to the fleet — these are settings
   // for the controller process itself and never reach a device.
-  const TABS = isAdmin ? ['fleet', 'system', 'users', 'account', 'support'] : ['fleet', 'account'];
-  const TAB_LABELS = { fleet: 'Config', system: 'System', users: 'Users', account: 'Account', support: 'Support' };
+  const TABS = isAdmin ? ['fleet', 'system', 'notifications', 'users', 'account', 'support'] : ['fleet', 'account'];
+  const TAB_LABELS = { fleet: 'Config', system: 'System', notifications: 'Notifications', users: 'Users', account: 'Account', support: 'Support' };
 
   return (
     <div style={{ position:'fixed', inset:0, background:'rgba(180,176,168,0.5)', display:'flex', alignItems:'center', justifyContent:'center', zIndex:200, backdropFilter:'blur(8px)' }}
@@ -11192,6 +11287,7 @@ function SettingsPanel({ globalConfig, onGlobalConfigChange, onClose, username, 
         {/* Body */}
         <div className="em-modal-body" style={{ overflowY:'auto', padding:'var(--space-12) var(--space-14) var(--space-16)', flex:1 }}>
 
+          {tab === 'notifications' && isAdmin && <NotificationSettings/>}
           {tab === 'fleet' && (
             <>
               <div style={{ fontFamily:"var(--font-mono)", fontSize:'var(--fs-sm)', color:'var(--muted)', marginBottom:'var(--space-10)', lineHeight:1.6 }}>
