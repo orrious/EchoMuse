@@ -11050,7 +11050,7 @@ function NotificationSettings({devices}) {
     setBusy(true); setNote('');
     try {
       const updated=await API.post(url,action);
-      setCfg(updated); setReplacement(null);
+      setCfg(updated); setReplacement(null); if(action.deletePattern) setEdit(null);
       setNote(action.deletePattern?'Notification deleted.':'Built-in notification restored.');
     } catch(e) {fail(e);setReplacement(null);}
     finally {setBusy(false);}
@@ -11225,8 +11225,11 @@ function NotificationSettings({devices}) {
   const duration = Math.max(400,Math.min(10000,spec.periodMs || 1000));
   const rotating = ['spin','rotate'].includes(spec.pattern);
   const collision = edit && allKeys.some(n=>n!==edit.original && [n,label(n)].some(v=>v.toLowerCase()===edit.name.trim().toLowerCase()));
-  return <div style={{display:'grid',gap:18,color:'var(--text)'}}>
-    <style>{`@keyframes emRingRotate{to{transform:rotate(360deg)}} @keyframes emRingPulse{0%,100%{opacity:.15}50%{opacity:1}}
+  return <div style={{display:'grid',gap:18,color:'var(--text)',fontFamily:'var(--font-sans)',fontSize:14}}>
+    <style>{`.em-notify-action{display:grid;place-items:center;width:38px;height:38px;border:1px solid var(--border-hard);border-radius:10px;background:var(--surface);color:var(--accent);cursor:pointer}
+      .em-notify-action:hover:enabled{background:var(--accent);color:var(--bg)}
+      .em-notify-action:disabled{opacity:.45;cursor:default}
+      @keyframes emRingRotate{to{transform:rotate(360deg)}} @keyframes emRingPulse{0%,100%{opacity:.15}50%{opacity:1}}
       @media(prefers-reduced-motion:reduce){.em-ring-example{animation:none!important}}`}</style>
     <Toggle label="Enable notifications" sub="Show notification rings on all compatible Echos. Turning this off keeps pending messages."
       disabled={locked || !!edit} value={cfg.enabled} onChange={enabled=>save({enabled})}/>
@@ -11240,52 +11243,36 @@ function NotificationSettings({devices}) {
             fill={previewRing?previewHex(previewRing.colors[i%previewRing.colors.length]):spec.pattern==='spin' && i!==0 && i!==11?'#343944':previewHex(spec.colors[i%spec.colors.length])}/>)}
         </svg>
       </div>
-      <div style={{flex:'1 1 220px',display:'grid',gap:10}}>
-        <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(175px,1fr))',gap:12}}>
+      <div style={{flex:'1 1 260px',minWidth:0,display:'grid',gap:12}}>
+        <div style={{display:'grid',gridTemplateColumns:'minmax(0,1fr) 38px auto',gap:10,alignItems:'end'}}>
           <label>Notification
             <select style={{...field,width:'100%',marginTop:6}} disabled={locked||!!edit} value={edit?'':cfg.style} onChange={e=>save({style:e.target.value})}>
               {edit?<option value="">{edit.name||"New notification"}</option>:keys.map(n=><option key={n} value={n}>{label(n)}</option>)}
             </select>
           </label>
-          <label>Preview device
+          {!edit && <button type="button" className="em-notify-action" title="Add notification" aria-label="Add notification" disabled={locked} onClick={()=>{
+            setEdit({name:'',pattern:'pulse',colors:[[145,75,0]],periodMs:4000,sound:'Echo 01 · Classic',
+              profile:{arrival:'',pending:'',arrivalRing:{pattern:'solid',colors:[[145,75,0]],periodMs:0},
+                pendingSound:'Gentle pulse',arrivalLevel:100,level:10,brightness:100}});
+            setNote('');
+          }}><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 3v14M3 10h14" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg></button>}
+          <div style={{display:'flex',alignItems:'center',height:38}}>{!edit && <Pill small disabled={locked} onClick={()=>{setEdit({...spec,original:cfg.style,name:label(cfg.style),sound,profile:standaloneProfile()});setNote('');}}>Edit</Pill>}</div>
+          <label style={{gridColumn:1}}>Preview device
             <select style={{...field,width:'100%',marginTop:6}} disabled={locked} value={target} onChange={e=>{setTarget(e.target.value);setIncludeSound(false);setNote('');}}>
               <option value="">This browser</option>
               {dots.map(d=><option key={d.device_id} value={d.device_id} disabled={!d.connected}>{d.label||d.device_id}{d.connected?'':' (offline)'}</option>)}
             </select>
           </label>
+          <button type="button" className="em-notify-action" title={running?'Stop preview':'Preview notification'} aria-label={running?'Stop preview':'Preview notification'}
+            disabled={sending||(!running&&(locked||unavailable))} onClick={()=>runPreview()}>
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              {running?<rect x="4" y="4" width="12" height="12" rx="2"/>:<path d="M5 2.5v15L17 10z"/>}
+            </svg>
+          </button>
+          {running && <span style={{lineHeight:'38px'}}>{seconds}s</span>}
         </div>
-        <div style={row}>
-          {!edit && <Pill small accent disabled={locked} onClick={()=>{
-            setEdit({name:'',pattern:'pulse',colors:[[145,75,0]],periodMs:4000,sound:'Echo 01 · Classic',
-              profile:{arrival:'',pending:'',arrivalRing:{pattern:'solid',colors:[[145,75,0]],periodMs:0},
-                pendingSound:'Gentle pulse',arrivalLevel:100,level:10,brightness:100}});
-            setNote('');
-          }}>Add notification</Pill>}
-          {!edit && <Pill small disabled={locked} onClick={()=>{setEdit({...spec,original:cfg.style,name:label(cfg.style),sound,profile:standaloneProfile()});setNote('');}}>Edit notification</Pill>}
-          {!edit && <Pill small danger disabled={locked||!remaining.length} onClick={()=>{setNote('');setReplacement(remaining[0]);}}>Delete notification</Pill>}
-        </div>
-        <div style={row}>
-          <Pill small accent={!running} danger={!!running} disabled={sending||(!running&&(locked||unavailable))} onClick={()=>runPreview()}>
-            {running?'Stop preview · '+seconds+'s':'Preview notification'}
-          </Pill>
           {target && <label><input type="checkbox" checked={includeSound} disabled={locked} onChange={e=>setIncludeSound(e.target.checked)}/> Include sound</label>}
-        </div>
-        {replacement!==null && <div role="group" aria-label="Confirm notification deletion" style={{display:'grid',gap:10,padding:14,borderRadius:12,background:'var(--surface)',border:'1px solid var(--border-hard)'}}>
-          <strong>Delete “{label(cfg.style)}”?</strong>
-          <div style={{fontSize:13}}>{Array.isArray(selected)?'You can restore the factory version later. Your edits will be lost.':'This custom notification will be permanently deleted.'}</div>
-          <label>Replace on the controller and affected Dots
-            <select style={{...field,width:'100%',marginTop:6}} aria-label="Replacement notification" value={replacement} disabled={busy} onChange={e=>setReplacement(e.target.value)}>
-              {remaining.map(k=><option key={k} value={k}>{label(k)}</option>)}
-            </select>
-          </label>
-          <small>Check Home Assistant automations that select this notification by name.</small>
-          <div style={row}>
-            <Pill danger disabled={busy} onClick={()=>changePatternList({deletePattern:cfg.style,replacement})}>Confirm deletion</Pill>
-            <Pill disabled={busy} onClick={()=>setReplacement(null)}>Cancel</Pill>
-          </div>
-        </div>}
-        {!remaining.length && <small>Create or restore another notification before deleting the last one.</small>}
-        <div style={{color:'var(--muted)',fontSize:13}}>Home Assistant uses this notification for controller broadcasts. Use Critical red flash for urgent alerts. Steady red is reserved for microphone mute.</div>
+        <small style={{color:'var(--muted)'}}>Home Assistant uses the selected notification for controller broadcasts.</small>
       </div>
     </div>
     {edit && <div style={row}>
@@ -11372,6 +11359,24 @@ function NotificationSettings({devices}) {
         save(draftConfig());
       }}>{edit.original?'Save changes':'Save and select'}</Pill><Pill disabled={locked} onClick={()=>{setEdit(null);setNote('');}}>Cancel</Pill>
       {collision && <span>Choose a new name.</span>}</div>
+      {edit.original && <div style={{borderTop:'1px solid var(--border)',paddingTop:14}}>
+        {replacement===null && <Pill small danger disabled={locked||!remaining.length} onClick={()=>{setNote('');setReplacement(remaining[0]);}}>Delete notification</Pill>}
+        {replacement!==null && <div role="group" aria-label="Confirm notification deletion" style={{display:'grid',gap:10,padding:14,borderRadius:12,background:'var(--surface)',border:'1px solid var(--border-hard)'}}>
+          <strong>Delete “{label(cfg.style)}”?</strong>
+          <div style={{fontSize:13}}>{Array.isArray(selected)?'You can restore the factory version later. Your edits will be lost.':'This custom notification will be permanently deleted.'}</div>
+          <label>Replace on the controller and affected Dots
+            <select style={{...field,width:'100%',marginTop:6}} aria-label="Replacement notification" value={replacement} disabled={busy} onChange={e=>setReplacement(e.target.value)}>
+              {remaining.map(k=><option key={k} value={k}>{label(k)}</option>)}
+            </select>
+          </label>
+          <small>Check Home Assistant automations that select this notification by name.</small>
+          <div style={row}>
+            <Pill danger disabled={busy} onClick={()=>changePatternList({deletePattern:cfg.style,replacement})}>Confirm deletion</Pill>
+            <Pill disabled={busy} onClick={()=>setReplacement(null)}>Keep notification</Pill>
+          </div>
+        </div>}
+        {!remaining.length && <small>Create or restore another notification before deleting the last one.</small>}
+      </div>}
     </>}
     <div role="status" style={{color:'var(--muted)'}}>{busy?'Saving…':note}</div>
   </div>;
