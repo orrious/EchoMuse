@@ -10500,7 +10500,7 @@ function DeviceConfigForm({ config, onChange, disabled, sections, onScopeChange,
       {/* 04 RING */}
       <Stage n="04" title="Ring"
         chips={<ScopeChip tone="controller">Controller</ScopeChip>}
-        desc="Colours for the LED ring during conversations — the solid listening ring and the thinking spinner. The red mute ring and cyan volume arc never change; red always means the mics are off."
+        desc="Colours for the LED ring during conversations — the solid listening ring and the thinking spinner. The red mute ring and cyan volume arc never change; steady red means the mics are off."
         scope={scopeEl('ring')} dim={secStyle('ring')}>
         <div className="em-grid2" style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr', gap: 'var(--space-12)', alignItems: 'start' }}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)', ...inputStyle }}>
@@ -11082,6 +11082,7 @@ function NotificationSettings() {
   const field = {padding:'9px 12px', maxWidth:'100%', minWidth:0, color:'var(--text)', background:'var(--card)', border:'1px solid var(--border-hard)', borderRadius:8};
   const row = {display:'flex', alignItems:'center', flexWrap:'wrap', gap:12};
   const hex = rgb => '#' + rgb.map(n=>n.toString(16).padStart(2,'0')).join('');
+  const previewHex = rgb => rgb.join(',')==='145,75,0' ? '#ffff00' : hex(rgb);
   async function save(changes) {
     stopPreview(); setPreviewRing(null);
     setBusy(true); setNote('');
@@ -11095,7 +11096,7 @@ function NotificationSettings() {
     try {
       if (file.size > 32768) throw Error('Use a style file under 32 KB.');
       const {name,pattern,colors,periodMs,sound="Soft bell",profile={arrival:"",pending:"",pendingSound:"Gentle pulse",level:10}} = JSON.parse(await file.text());
-      if (typeof name !== 'string' || !['pulse','spin','rotate','solid'].includes(pattern) ||
+      if (typeof name !== 'string' || !['pulse','spin','rotate','solid','flash'].includes(pattern) ||
           !Array.isArray(colors) || colors.length < 1 || colors.length > 12 ||
           !colors.every(c=>Array.isArray(c) && c.length===3 && c.every(v=>Number.isInteger(v)&&v>=0&&v<=255)) ||
           !Number.isInteger(periodMs)) throw Error('Choose an EchoMuse style JSON file.');
@@ -11111,7 +11112,7 @@ function NotificationSettings() {
   const collision = edit && [...Object.keys(cfg.presets),...Object.keys(cfg.custom)]
     .some(n=>n.toLowerCase()===edit.name.trim().toLowerCase());
   return <div style={{display:'grid',gap:18,color:'var(--text)'}}>
-    <style>{`@keyframes emRingRotate{to{transform:rotate(360deg)}} @keyframes emRingPulse{0%,100%{opacity:.15}50%{opacity:1}}
+    <style>{`@keyframes emRingRotate{to{transform:rotate(360deg)}} @keyframes emRingFlash{0%{opacity:1}50%{opacity:0}} @keyframes emRingPulse{0%,100%{opacity:.15}50%{opacity:1}}
       @media(prefers-reduced-motion:reduce){.em-ring-example{animation:none!important}}`}</style>
     <Toggle label="Enable notifications" sub="Show notification rings on all compatible Echos. Turning this off keeps pending messages."
       disabled={busy || !!edit} value={cfg.enabled} onChange={enabled=>save({enabled})}/>
@@ -11120,9 +11121,9 @@ function NotificationSettings() {
     <div style={{...row,background:'var(--card)',padding:18,borderRadius:16,gap:22}}>
       <div style={{background:'#171b22',borderRadius:'50%',padding:8}}>
         <svg className="em-ring-example" width="106" height="106" viewBox="0 0 100 100" aria-label="Ring preview"
-          style={{display:'block',opacity:previewRing?.opacity,animation:previewRing?'none':rotating?'emRingRotate '+(Math.max(50,Math.min(10000,spec.periodMs))*12)+'ms steps(12) infinite':spec.pattern==='pulse'?'emRingPulse '+duration+'ms ease-in-out infinite':'none'}}>
+          style={{display:'block',opacity:previewRing?.opacity,animation:previewRing?'none':rotating?'emRingRotate '+(Math.max(50,Math.min(10000,spec.periodMs))*12)+'ms steps(12) infinite':spec.pattern==='flash'?'emRingFlash '+duration+'ms steps(1,end) infinite':spec.pattern==='pulse'?'emRingPulse '+duration+'ms ease-in-out infinite':'none'}}>
           {Array.from({length:12},(_,i)=><circle key={i} cx="50" cy="9" r="6" transform={'rotate('+i*30+' 50 50)'}
-            fill={previewRing?hex(previewRing.colors[i%previewRing.colors.length]):spec.pattern==='spin' && i!==0 && i!==11?'#343944':hex(spec.colors[i%spec.colors.length])}/>)}
+            fill={previewRing?previewHex(previewRing.colors[i%previewRing.colors.length]):spec.pattern==='spin' && i!==0 && i!==11?'#343944':previewHex(spec.colors[i%spec.colors.length])}/>)}
         </svg>
       </div>
       <div style={{flex:'1 1 220px',display:'grid',gap:10}}>
@@ -11131,7 +11132,7 @@ function NotificationSettings() {
           onChange={e=>save({style:e.target.value})}>
           {[...Object.keys(cfg.presets),...Object.keys(cfg.custom)].map(n=><option key={n}>{n}</option>)}
         </select>}
-        <div style={{color:'var(--muted)',fontSize:13}}>Home Assistant uses this pattern for controller broadcasts. Individual Echos keep their own settings.</div>
+        <div style={{color:'var(--muted)',fontSize:13}}>Home Assistant uses this pattern for controller broadcasts. Use Critical red flash for urgent alerts. Steady red is reserved for microphone mute.</div>
       </div>
     </div>
     <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(245px,1fr))',gap:14}}>
@@ -11173,9 +11174,9 @@ function NotificationSettings() {
         <input style={field} placeholder="Style name" aria-label="Style name" maxLength={40} value={edit.name} onChange={e=>setEdit({...edit,name:e.target.value})}/>
         <select aria-label="Animation" style={field} value={edit.pattern} onChange={e=>{
           const pattern=e.target.value;
-          setEdit({...edit,pattern,periodMs:pattern==='pulse'?3000:pattern==='solid'?0:120,
+          setEdit({...edit,pattern,periodMs:pattern==='flash'?1000:pattern==='pulse'?3000:pattern==='solid'?0:120,
             colors:pattern==='spin'?[edit.colors[0],edit.colors[1]||[20,20,20]]:edit.colors});
-        }}>{['solid','pulse','spin','rotate'].map(p=><option key={p} value={p}>{p[0].toUpperCase()+p.slice(1)}</option>)}</select>
+        }}>{['solid','pulse','spin','rotate','flash'].map(p=><option key={p} value={p}>{p[0].toUpperCase()+p.slice(1)}</option>)}</select>
         {edit.pattern!=='solid' && <label>{rotating?'Step':'Cycle'} (ms) <input style={{...field,width:90}} type="number" min={rotating?50:400} max={10000} value={edit.periodMs} onChange={e=>setEdit({...edit,periodMs:Number(e.target.value)})}/></label>}
       </div>
       <div style={row}>{edit.colors.map((c,i)=><input key={i} type="color" aria-label={'Color '+(i+1)} value={hex(c)} onChange={e=>{

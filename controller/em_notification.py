@@ -7,9 +7,10 @@ import logging
 from pathlib import Path
 
 LOG = logging.getLogger(__name__)
+CRITICAL = "Critical red flash"
 PRESETS = {
-    "Yellow slow pulse": ("pulse", [[145, 110, 0]], 4000),
-    "Yellow steady": ("solid", [[145, 110, 0]], 0),
+    "Yellow slow pulse": ("pulse", [[145, 75, 0]], 4000),
+    "Yellow steady": ("solid", [[145, 75, 0]], 0),
     "Green pulse": ("pulse", [[0, 130, 5]], 1800),
     "Green spin": ("spin", [[0, 160, 10], [0, 55, 3]], 100),
     "Orange spin": ("spin", [[170, 45, 0], [60, 15, 0]], 100),
@@ -17,7 +18,7 @@ PRESETS = {
     "Blue with spinning cyan": ("rotate", [[0, 120, 160]] * 2 + [[0, 0, 90]] * 10, 110),
     "Purple pulse": ("pulse", [[95, 0, 135]], 2500),
     "White spin": ("spin", [[100]*3, [35]*3], 110),
-    "Red steady": ("solid", [[130, 0, 0]], 0),
+    CRITICAL: ("flash", [[180, 0, 0]], 1000),
 }
 
 
@@ -152,10 +153,14 @@ class Ring:
         self.style = next(iter(PRESETS))
         if self.path.exists():
             saved = self.path.read_text().strip()
+            if saved == "Red steady":
+                saved = CRITICAL
             if saved in PRESETS:
                 self.style = saved
         self.cue_pending = False
         self.arrival_until = self.next_cue = 0
+        self.flash_start = 0
+        self.sound_task = None
         self.delay = 1
         self.broadcast = False
         self.enabled = False
@@ -223,7 +228,8 @@ class Ring:
             if owner is not None:
                 await self.send_frame(device, None, {"pattern": "off"}, 0)
             return
-        if device.is_busy() or device.timer_alarm_ringing:
+        own_sound = self.sound_task and not self.sound_task.done()
+        if (device.is_busy() and not own_sound) or device.timer_alarm_ringing:
             return
         style = data["style"] if self.broadcast else self.style
         profile = data["phases"][style]
@@ -238,24 +244,51 @@ class Ring:
         import math
         synced = pattern == "pulse" and profile["pendingSound"] == "Gentle pulse"
         interval = cycle if synced else cycle * math.ceil(1.5 / cycle)
-        if changed or now >= until:
+        if pattern == "flash":
+            # Older firmware supports static frames and fades, but no flash.
+            # A one-second expiry also bounds the red frame on a dropped link.
+            if changed:
+                if not owner or owner[1:] != frame[1:]:
+                    self.flash_start = now
+                self.next_cue = now + 4
+            if changed or now >= until:
+                step = int((now - self.flash_start) * 2000 / period)
+                boundary = self.flash_start + (step + 1) * period / 2000
+                anim = (dict(pattern="solid", colors=colors, ttlSec=1)
+                        if step % 2 == 0 else dict(pattern="off"))
+                await self.send_frame(device, frame, anim, boundary)
+                until = boundary
+            self.delay = min(self.delay, until - now)
+        elif changed or now >= until:
             anim = dict(pattern=pattern, colors=colors, periodMs=period, ttlSec=25)
             await self.send_frame(device, frame, anim, now + cycle * math.ceil(12 / cycle))
             self.next_cue = now + (cycle / 4 if synced else max(.04, cycle / 2 - .125))
         if arrival:
-            self.delay = min(1, self.arrival_until - now)
+            self.delay = min(self.delay, self.arrival_until - now)
             if self.cue_pending:
                 self.cue_pending = False
-                await self.play_chime(device, data["sounds"][style], 100)
+                await self.dispatch_chime(pattern, device, data["sounds"][style], 100)
         else:
             self.cue_pending = False
             if now >= self.next_cue:
                 self.next_cue += (1 + int((now - self.next_cue) / interval)) * interval
                 late = now - (self.next_cue - interval)
                 if not synced or late < cycle / 2:
-                    await self.play_chime(device, profile["pendingSound"], profile["level"],
+                    await self.dispatch_chime(pattern, device, profile["pendingSound"], profile["level"],
                                           period if synced else 0, late)
-            self.delay = min(1, self.next_cue - now)
+            self.delay = min(self.delay, self.next_cue - now)
+
+    async def dispatch_chime(self, pattern, *args):
+        if pattern != "flash":
+            await self.play_chime(*args)
+        elif not self.sound_task or self.sound_task.done():
+            # Audio drain must never hold a red frame on.
+            async def play():
+                try:
+                    await self.play_chime(*args)
+                except Exception:
+                    LOG.exception("Critical cue failed")
+            self.sound_task = asyncio.create_task(play())
 
     async def send_frame(self, device, frame, anim, until):
         old = getattr(device, "notification_frame", (None, 0))
@@ -265,6 +298,8 @@ class Ring:
         except Exception:
             device.notification_frame = old
             raise
+        if frame and frame[3] == "flash" and old[0] == frame:
+            return
         LOG.info("[%s] Notification ring sent: %s", self.server.device_id,
                  f"{frame[0]} {frame[2]}" if frame else "off")
 
@@ -300,7 +335,16 @@ class Preferences:
 
     def load(self):
         if self.path.exists():
-            self.data = self.validate(json.loads(self.path.read_text()))
+            saved = json.loads(self.path.read_text())
+            for spec in saved.get("custom", {}).values():
+                if self.steady_red(spec):
+                    spec.update(pattern="flash", periodMs=1000)
+            self.data = self.validate(saved)
+
+    @staticmethod
+    def steady_red(spec):
+        return (spec.get("pattern") in ("solid", "rotate") and bool(spec.get("colors"))
+                and all(r > 0 and max(g,b) <= r * .15 for r,g,b in spec["colors"]))
 
     @staticmethod
     def validate(data):
@@ -318,8 +362,8 @@ class Preferences:
                     or name.strip() != name or name.casefold() in names):
                 raise ValueError("Use a unique style name of 1–40 characters.")
             names.add(name.casefold())
-            if not isinstance(spec, dict) or spec.get("pattern") not in ("solid", "pulse", "spin", "rotate"):
-                raise ValueError("Choose solid, pulse, spin or rotate.")
+            if not isinstance(spec, dict) or spec.get("pattern") not in ("solid", "pulse", "spin", "rotate", "flash"):
+                raise ValueError("Choose solid, pulse, spin, rotate or flash.")
             colors = spec.get("colors")
             if not isinstance(colors, list) or not 1 <= len(colors) <= 12 or any(
                 not isinstance(c, list) or len(c) != 3 or
@@ -328,6 +372,10 @@ class Preferences:
                 raise ValueError("Use 1–12 RGB colors with channels from 0 to 255.")
             period = spec.get("periodMs")
             pattern = spec["pattern"]
+            if Preferences.steady_red(spec):
+                raise ValueError("Steady red is reserved for mute. Choose Flash instead.")
+            if pattern == "flash" and (type(period) is not int or not 800 <= period <= 1800):
+                raise ValueError("Use an 800–1800 ms flash cycle.")
             if pattern == "spin" and len(colors) != 2:
                 raise ValueError("Spin needs a head and a trail color.")
             if pattern == "solid":
@@ -336,6 +384,8 @@ class Preferences:
                 raise ValueError("Use 400–10000 ms for pulses or 50–10000 ms per rotation step.")
             clean[name] = dict(pattern=pattern, colors=colors, periodMs=period)
         style = data.get("style")
+        if style == "Red steady":
+            style = CRITICAL
         if not isinstance(style, str) or (style not in PRESETS and style not in clean):
             raise ValueError("Select a valid notification style.")
         audible = data.get("audible", False)
@@ -344,7 +394,8 @@ class Preferences:
             raise ValueError("Invalid audio settings.")
         choices = {}
         for key in [*PRESETS, *clean]:
-            cue = sounds.get(key, DEFAULT_CHIMES.get(key, "Soft bell"))
+            legacy = "Red steady" if key == CRITICAL else key
+            cue = sounds.get(key, sounds.get(legacy, DEFAULT_CHIMES.get(key, "Soft bell")))
             if not isinstance(cue, str) or cue not in CHIMES:
                 raise ValueError("Choose a supported chime.")
             choices[key] = cue
@@ -353,11 +404,15 @@ class Preferences:
             raise ValueError("Invalid notification phases.")
         profiles = {}
         for key in choices:
-            item = phases.get(key, {})
+            item = phases.get(key, phases.get("Red steady", {}) if key == CRITICAL else {})
             if not isinstance(item, dict):
                 raise ValueError("Invalid phase settings.")
             arrival = item.get("arrival", "Yellow steady" if key == "Yellow slow pulse" else "")
             pending = item.get("pending", "")
+            if arrival == "Red steady":
+                arrival = CRITICAL
+            if pending == "Red steady":
+                pending = CRITICAL
             sound = item.get("pendingSound", "Gentle pulse")
             level = item.get("level", 10)
             if type(level) is not int or level not in LEVELS:

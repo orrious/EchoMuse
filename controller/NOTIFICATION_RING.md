@@ -33,8 +33,11 @@ On a satellite supporting led_anim, open its Home Assistant device page.
 Notification Pattern saves the choice per device in the controller data directory.
 Notification Ring turns the selected light on or off silently. Yellow slow pulse
 approximates the [Echo notification cue](https://digprjsurvey.amazon.com/csad/help/node/GKLDRFT7FP4FZE56).
-The other choices borrow status colors. Red can resemble microphone mute,
-and selecting it does not mute the microphone. Voice and timer feedback take priority.
+Steady red is reserved for microphone mute. Choose Critical red flash for
+urgent notifications. It alternates red and dark every half second, with a
+one-second expiry on each red frame. The legacy Red steady selection migrates
+to this pattern. Voice and timer feedback take priority. Both yellow presets
+use device RGB (145, 75, 0) to compensate for green-heavy LEDs.
 
 ## Household example
 

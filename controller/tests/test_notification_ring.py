@@ -27,11 +27,32 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
             self.ring.style = style
             await self.ring.refresh()
             anim = json.loads(self.send.call_args.args[0])["anim"]
+            if pattern == "flash":
+                self.assertEqual(anim, dict(pattern="solid", colors=colors, ttlSec=1))
+                continue
             self.assertEqual((anim["pattern"], anim["colors"], anim["periodMs"]),
                              (pattern, colors, period))
         self.ring.enabled = False
         await self.ring.refresh()
         self.assertEqual(json.loads(self.send.call_args.args[0])["anim"], {"pattern": "off"})
+
+    async def test_critical_flash_and_mute(self):
+        from em_notification import CRITICAL, Preferences
+        self.assertNotIn("Red steady", PRESETS)
+        self.assertEqual(Preferences.validate(dict(enabled=True, style="Red steady", custom={}))["style"], CRITICAL)
+        with self.assertRaisesRegex(ValueError, "reserved"):
+            Preferences.validate(dict(enabled=True, style="S", custom={"S":dict(pattern="solid",colors=[[255,0,0]])}))
+        self.ring.enabled = True
+        self.ring.style = CRITICAL
+        await self.ring.refresh()
+        for step, expected in [(1, "off"), (2, "solid")]:
+            self.ring.flash_start -= .5
+            self.device.notification_frame = (self.device.notification_frame[0], 0)
+            await self.ring.refresh()
+            self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], expected)
+        self.server.mic_muted = True
+        await self.ring.refresh()
+        self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "off")
 
     async def test_resume_and_ownership(self):
         self.ring.enabled = True
