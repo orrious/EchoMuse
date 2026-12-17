@@ -174,6 +174,7 @@ import em_notification
 RING_KEY = 7
 STYLE_KEY = 8
 PRIVATE_SERVICE_KEY = 10
+PRIORITY_SERVICE_KEY = 11
 MEDIA_PLAYER_KEY = 1
 # Entity keys are per-device and must be stable across reconnects — HA keys
 # its entity registry on them, so renumbering renames everyone's entities.
@@ -2483,11 +2484,12 @@ class ControllerProtocol(SatelliteServerProtocol):
                 yield api_pb2.ListEntitiesSwitchResponse(
                     key=code, object_id="notification_" + slug,
                     name="Notification " + name, icon="mdi:bell-outline")
-            yield api_pb2.ListEntitiesServicesResponse(
-                key=PRIVATE_SERVICE_KEY, name="private_rings_" + self.fleet.mac.replace(":", "").lower(),
-                args=[api_pb2.ListEntitiesServicesArgument(name="indicators", type=api_pb2.SERVICE_ARG_TYPE_STRING)])
+            for key, prefix in ((PRIVATE_SERVICE_KEY, "private_rings_"), (PRIORITY_SERVICE_KEY, "private_priorities_")):
+                yield api_pb2.ListEntitiesServicesResponse(
+                    key=key, name=prefix + self.fleet.mac.replace(":", "").lower(),
+                    args=[api_pb2.ListEntitiesServicesArgument(name="indicators", type=api_pb2.SERVICE_ARG_TYPE_STRING)])
             yield api_pb2.ListEntitiesDoneResponse()
-        elif isinstance(msg, api_pb2.ExecuteServiceRequest) and msg.key == PRIVATE_SERVICE_KEY:
+        elif isinstance(msg, api_pb2.ExecuteServiceRequest) and msg.key in (PRIVATE_SERVICE_KEY, PRIORITY_SERVICE_KEY):
             if len(msg.args) == 1:
                 try:
                     self.fleet.set_private(em_notification.private_snapshot(msg.args[0].string_))

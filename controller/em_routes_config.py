@@ -152,7 +152,7 @@ async def _notifications(request):
         except ValueError as exc:
             return em_http.error("invalid_style", str(exc), 400)
     return em_http.ok(dict(em_notification.preferences.data, presets=em_notification.PRESETS,
-                            chimes=em_notification.CHIMES))
+                            chimes=em_notification.CHIMES, supernotify=em_notification.SN_STYLES))
 
 
 @auth.require_admin

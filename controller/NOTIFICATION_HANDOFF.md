@@ -68,7 +68,7 @@ Changed option lists require ESPHome rediscovery. A temporary unavailable
 state is expected while clients reconnect.
 
 The live library was pruned using the built-in deletion logic. Fresh installs
-also start with only the seven categories. Existing saved libraries retain
+start with seven original categories plus High, Medium, Low and Minimum. Existing saved libraries retain
 their configuration. Legacy animations remain available for restore and older
 phase references. Do not remove them from PRESETS without a migration.
 
@@ -81,7 +81,7 @@ python3 -m unittest discover -s tests -p test_notification_ring.py
 git diff --check
 ```
 
-The local run passed 19 tests. Additional isolated checks exercised the
+The local run passed 21 tests. Additional isolated checks exercised the
 compiled editor, admin API, simulated ESPHome clients, preemption, fallback
 and timed clearing. Those external checks are separate from the repository
 test suite. Verify the dashboard bundle is rebuilt from JSX when packaging.
@@ -106,26 +106,30 @@ are pending before testing the first acknowledgment.
 
 ## Private indicators from Supernotify
 
-The recipient editor in Supernotify 2.22.0-beta.6 discovers EchoMuse through
-Home Assistant's ESPHome entries. Select a controller, then All Dots or
-one or more of its voice endpoints and an RGB color. This is opt-in. It
-does not change the Voice Match Speaker mapping or the shared picker.
+Supernotify 2.22.0-beta.9 sends each private inbox priority to one editable
+EchoMuse notification. Critical reuses the original Critical profile. High,
+Medium, Low and Minimum have dedicated profiles. The stable keys in
+`SN_STYLES` keep bindings intact when a user renames a notification.
+Household messages still use the separate Info switch.
 
-The controller advertises an ESPHome action named `private_rings_<controller MAC>`
-with a single string argument, `indicators`. A complete JSON snapshot maps
-a lowercase 12-digit Dot MAC (or `*` for the fleet) to a list of RGB triples.
-For example, `{"*":[[0,255,255]]}` requests cyan on all compatible Dots.
-An empty object clears private requests. No speaker names, message IDs or
-text are needed. The service is separate from the household Info switch.
+Open **Settings → Notifications → Edit**. **Override recipient color** is
+off by default on all five. When enabled, the selected notification's
+Arrival and Pending palettes replace the private color for that priority.
+Motion, timing, brightness, sounds and volume come from the profile either
+way. The numeric display priority only controls local arbitration. The inbox
+controls lifetime. Identical color and level requests share one indicator.
 
-Supernotify refreshes on inbox changes, service registration and every
-40 seconds. The controller expires stale requests after 120 seconds.
-Private pulses are silent. Colors rotate every four seconds at Info priority
-on each selected Dot. Equal-priority household Info joins the rotation.
-Higher-priority requests take precedence. The indicator disappears when
-the last pending personal copy leaves the inbox or is snoozed. Reading
-clears only messages configured with clear_on_read.
+The ESPHome action `private_priorities_<controller MAC>` accepts a JSON
+string in `indicators`. For example, `{"*":[{"priority":"low","color":[0,17,255]}]}`
+addresses every compatible Dot. A 12-digit lowercase MAC targets one Dot.
+No names, message IDs or text are sent. Supernotify sends the complete set
+on inbox changes, service registration and every 40 seconds. Leases expire
+after 120 seconds. Equal ranks rotate every four seconds. Lower ranks resume
+without a new arrival. The older `private_rings_<controller MAC>` action
+remains available for color-only senders. The new sender chooses only one
+action per controller.
 
-The live test verified seven private pulse commands, an unchanged household
-switch and seven clear commands after a test acknowledgment. Controller
-logs verify dispatch, not physical LED output. No test item remains pending.
+Use Low or Minimum for silent testing with factory settings. Critical can
+play a repeating alarm. Check current edits and audible settings before
+testing. The controller logs show commands sent to Dots and cannot confirm
+physical LED color.

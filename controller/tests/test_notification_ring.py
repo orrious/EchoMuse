@@ -30,12 +30,12 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.ring.set_private(snapshot)
         start = self.ring.private_start
         data = self.prefs.data
-        self.assertEqual(self.ring.private_color(start, data, notification.INFO), (0,255,255))
-        self.assertEqual(self.ring.private_color(start+4, data, notification.INFO), (80,0,255))
+        self.assertEqual(self.ring.private_choice(start, data, notification.INFO), (None,(0,255,255)))
+        self.assertEqual(self.ring.private_choice(start+4, data, notification.INFO), (None,(80,0,255)))
         self.ring.set_broadcast(True, style=notification.INFO, announce=False)
-        self.assertIsNone(self.ring.private_color(start+8, data, notification.INFO))
+        self.assertIsNone(self.ring.private_choice(start+8, data, notification.INFO))
         self.ring.set_broadcast(True, style=notification.CRITICAL, announce=False)
-        self.assertIsNone(self.ring.private_color(start, data, notification.CRITICAL))
+        self.assertIsNone(self.ring.private_choice(start, data, notification.CRITICAL))
         self.ring.set_broadcast(False)
         await self.ring.refresh()
         self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["colors"], [[0,255,255]])
@@ -45,6 +45,52 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         for invalid in ('{"*":[[0,0,0]]}', '{"*":[[256,0,0]]}', '{"unknown":[[1,2,3]]}', '[]'):
             with self.assertRaises(ValueError):
                 notification.private_snapshot(invalid)
+
+    async def test_supernotify_priority_colors_and_fallback(self):
+        self.server.mac_address = "02:EC:00:00:00:01"
+        self.server.output_mute = SimpleNamespace(muted=False)
+        self.device.speaker_busy = 0
+        self.device.cancel_event = asyncio.Event()
+        data = self.prefs.data
+        data["audible"] = True
+        levels = notification.SN_STYLES
+        self.assertEqual([self.prefs.label(k).lower() for k in levels.values()], list(levels))
+        def snapshot(*priorities):
+            return notification.private_snapshot(json.dumps({
+                "*": [{"priority": level, "color": [0, 17, 255]} for level in priorities]
+            }))
+        with self.assertRaises(ValueError):
+            snapshot("unknown")
+        play = AsyncMock()
+        with patch.object(notification, "play_pcm", play), patch.object(self.ring, "kick"):
+            self.ring.set_private(snapshot("low", "high"))
+            await self.ring.refresh()
+            play.assert_awaited_once_with(self.device, notification.CHIME_AUDIO["Warning double"])
+            self.assertEqual(self.device.notification_frame[0][1], levels["high"])
+            self.assertEqual(self.device.notification_frame[0][4], [[0, 17, 255]])
+            self.ring.set_private(snapshot("low", "high"))
+            await self.ring.refresh()
+            play.assert_awaited_once()
+            profile = data["phases"][levels["high"]]
+            profile.update(overrideRecipientColor=True,
+                           arrivalRing=dict(pattern="pulse", colors=[[1, 2, 3]], periodMs=1200),
+                           pendingRing=dict(pattern="flash", colors=[[4, 5, 6]], periodMs=1100))
+            await self.ring.refresh()
+            self.assertEqual(self.device.notification_frame[0][4], [[1, 2, 3]])
+            self.ring.private_until = 0
+            await self.ring.refresh()
+            self.assertEqual(self.device.notification_frame[0][3:], ("flash", [[4, 5, 6]], 1100))
+            self.ring.set_private(snapshot("low"))
+            await self.ring.refresh()
+            self.assertEqual(self.device.notification_frame[0][:2], ("pending", levels["low"]))
+            play.assert_awaited_once()
+            self.ring.set_private({})
+            await self.ring.refresh()
+            self.assertIsNone(self.device.notification_frame[0])
+            self.prefs.save(data)
+            self.prefs.load()
+            self.assertTrue(self.prefs.data["phases"][levels["high"]]["overrideRecipientColor"])
+            self.assertFalse(self.prefs.data["phases"][levels["medium"]]["overrideRecipientColor"])
 
     async def test_presets_and_clear(self):
         self.assertEqual(self.prefs.data["style"], "Yellow slow pulse")
@@ -56,6 +102,8 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
             if pattern == "flash":
                 self.assertEqual(anim, dict(pattern="pulse", colors=colors, periodMs=period, ttlSec=25))
                 continue
+            if style == notification.SN_STYLES["minimum"]:
+                colors = [[0, 10, 54]]
             self.assertEqual((anim["pattern"], anim["colors"], anim["periodMs"]),
                              (pattern, colors, period))
         self.ring.enabled = False
@@ -281,7 +329,8 @@ class NotificationPreferencesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             prefs = notification.Preferences(Path(folder) / "settings.json")
             self.assertEqual(set(prefs.options()), {
-                "Info", "Success", "Personal", "Reminder", "Warning", "Critical", "Attention"})
+                "Info", "Success", "Personal", "Reminder", "Warning", "Critical", "Attention",
+                "High", "Medium", "Low", "Minimum"})
             self.assertEqual(prefs.data["phases"][notification.INFO]["level"], 1)
             prefs.save(prefs.restore_pattern("Purple pulse"))
             prefs.save(dict(prefs.data, style="Purple pulse"))

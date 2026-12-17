@@ -11077,6 +11077,7 @@ function NotificationSettings({devices}) {
   }
   const sound = edit ? edit.sound : cfg.sounds[cfg.style];
   const profile = edit ? edit.profile : cfg.phases[cfg.style];
+  const snLevel = Object.keys(cfg.supernotify || {}).find(level=>cfg.supernotify[level]===(edit?edit.original:cfg.style));
   function ringFor(part) {
     if (profile[part+'Ring']) return profile[part+'Ring'];
     const key=profile[part];
@@ -11276,6 +11277,13 @@ function NotificationSettings({devices}) {
         <small style={{color:'var(--muted)'}}>Priority {profile.priority??20} · {profile.autoClear?'Clears after '+profile.autoClear+' seconds':'Until cleared'}. Higher priority displays first.</small>
       </div>
     </div>
+    {snLevel && <div style={{...row,justifyContent:'space-between',padding:'0 4px'}}>
+      <strong>Supernotify · {snLevel[0].toUpperCase()+snLevel.slice(1)}</strong>
+      {edit ? <label><input type="checkbox" checked={!!profile.overrideRecipientColor} disabled={locked}
+        onChange={e=>setPhase({overrideRecipientColor:e.target.checked})}/> Override recipient color</label>
+        : <span>{profile.overrideRecipientColor?'Use arrival and pending colors':'Use recipient color'}</span>}
+      {edit && <small style={{color:'var(--muted)',flexBasis:'100%'}}>When enabled, private indicators use the ring colors below for both phases. The inbox controls when they clear.</small>}
+    </div>}
     {edit && <div style={row}>
       <label>Notification name <input disabled={locked} style={field} placeholder="Notification name" aria-label="Notification name" maxLength={40} value={edit.name} onChange={e=>setEdit({...edit,name:e.target.value})}/></label>
       <label>Priority <input type="number" aria-label="Priority" min="0" max="100" style={{...field,width:80}} disabled={locked} value={profile.priority??20} onChange={e=>setPhase({priority:e.target.value===''?'':Number(e.target.value)})}/></label>

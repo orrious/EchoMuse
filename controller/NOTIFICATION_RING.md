@@ -213,10 +213,26 @@ can be restored with their factory settings from Deleted built-in notifications.
 Check Home Assistant automations that select the deleted name. This operation
 does not delete any messages in the Supernotify inbox.
 
-## Private colors
+## Supernotify priorities and private colors
 
 Open **Supernotify → Recipients → Edit → EchoMuse** on a person. Select the
 controller, choose **All Dots** or individual Dots, and pick a color. Set
 the controller to **Disabled** to opt out. Anyone near the selected devices
-can see that color. The indicator is silent. See the
+can see that color.
+
+| Supernotify priority | EchoMuse notification | Factory rank | Arrival sound | Pending sound |
+| --- | --- | ---: | --- | --- |
+| Critical | Critical | 100 | Alarm | Repeating alarm |
+| High | High | 80 | Warning double | Silent |
+| Medium | Medium | 20 | Classic | Silent |
+| Low | Low | 15 | Silent | Silent |
+| Minimum | Minimum | 5 | Silent | Silent |
+
+Edit the corresponding notification in EchoMuse. Leave **Override recipient
+color** off to retain each recipient’s color. Enable it to apply the
+configured Arrival and Pending colors for that priority to all recipients.
+Each profile controls motion, speed, brightness, sounds and volumes. Critical
+shares the existing Critical profile. Minimum starts at 30% brightness.
+Steady red stays reserved for mute. The inbox controls when a private
+indicator clears. Household Info remains independent. See the
 [private indicator contract](NOTIFICATION_HANDOFF.md#private-indicators-from-supernotify).

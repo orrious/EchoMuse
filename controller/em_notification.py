@@ -117,6 +117,21 @@ DEFAULT_CHIMES.update({
 })
 
 
+# Binding uses stable keys, independent of the editable label and local rank.
+SN_STYLES = {"critical": CRITICAL}
+for _level, _rank, _color, _period, _chime in (
+    ("High", 80, [180, 34, 0], 1600, "Warning double"),
+    ("Medium", 20, [145, 75, 0], 4000, "Echo 01 · Classic"),
+    ("Low", 15, [0, 35, 180], 4500, "Silent"),
+    ("Minimum", 5, [0, 35, 180], 5000, "Silent"),
+):
+    _key = "Supernotify · " + _level
+    SN_STYLES[_level.lower()] = _key
+    CATEGORIES[_key] = (_level, _rank, 0)
+    PRESETS[_key] = ("pulse", [_color], _period)
+    DEFAULT_CHIMES[_key] = _chime
+
+
 class ActiveNotifications:
     """Local switch requests. Ties favor the oldest still-active request."""
 
@@ -206,7 +221,7 @@ def pulse_pcm(period_ms, level):
 
 
 def private_snapshot(payload):
-    """Only explicit MAC addresses or '*' and RGB values cross ESPHome."""
+    """Validate scoped priority/color pairs. Older senders supply just RGB."""
     import re
 
     if len(payload) > 8192:
@@ -220,11 +235,18 @@ def private_snapshot(payload):
             raise ValueError("Invalid destination")
         if not isinstance(palette, list) or not 1 <= len(palette) <= 64:
             raise ValueError("Invalid palette")
-        for rgb in palette:
+        result[target] = []
+        for row in palette:
+            if isinstance(row, dict):
+                if set(row) != {"priority", "color"} or not isinstance(row["priority"], str) or row["priority"] not in SN_STYLES:
+                    raise ValueError("Invalid Supernotify priority")
+                level, rgb = row["priority"], row["color"]
+            else:
+                level, rgb = None, row
             if (not isinstance(rgb, list) or len(rgb) != 3 or not any(rgb)
                     or any(type(n) is not int or not 0 <= n <= 255 for n in rgb)):
                 raise ValueError("Invalid indicator color")
-        result[target] = [tuple(rgb) for rgb in palette]
+            result[target].append((level, tuple(rgb)))
     return result
 
 
@@ -239,6 +261,9 @@ class Ring:
         self.broadcast_style = None
         self.private_colors = ()
         self.private_start = 0
+        self.private_arrival = None
+        self.private_until = 0
+        self.private_cue = False
         self.enabled = False
         self.task = None
         self.wake = asyncio.Event()
@@ -247,21 +272,38 @@ class Ring:
     def set_private(self, snapshot):
         mac = self.server.mac_address.replace(":", "").lower()
         colors = tuple(dict.fromkeys([*snapshot.get("*", ()), *snapshot.get(mac, ())]))
-        if colors != self.private_colors:
-            self.private_colors = colors
-            self.private_start = asyncio.get_running_loop().time()
-            self.kick()
+        if colors == self.private_colors:
+            return
+        added = set(colors).difference(self.private_colors)
+        self.private_colors = colors
+        self.private_start = asyncio.get_running_loop().time()
+        data = preferences.data
+        self.private_arrival = None
+        self.private_until = 0
+        self.private_cue = False
+        if colors:
+            self.stop_test()
+            # Repeated leases and resuming a previously hidden request are silent.
+            selected = self.private_choice(self.private_start, data, self.broadcast_style or data["style"])
+            if selected in added and selected[0] and data["enabled"]:
+                self.private_arrival = selected
+                self.private_until = self.private_start + 1.5
+                self.private_cue = data["audible"]
+        self.kick()
 
-    def private_color(self, now, data, style):
+    def private_choice(self, now, data, style):
         if not self.private_colors or self.test_config:
             return None
-        palette = self.private_colors
+        def rank(item):
+            return data["phases"][SN_STYLES[item[0] or "medium"]]["priority"]
+        highest = max(map(rank, self.private_colors))
+        palette = [item for item in self.private_colors if rank(item) == highest]
         if self.enabled or self.broadcast:
-            rank = data["phases"][INFO]["priority"]
-            if data["phases"][style]["priority"] > rank or now < self.arrival_until:
+            public = data["phases"][style]["priority"]
+            if public > highest or (public == highest and now < self.arrival_until):
                 return None
-            if data["phases"][style]["priority"] == rank:
-                palette = (*palette, None)
+            if public == highest:
+                palette.append(None)
         elapsed = now - self.private_start
         self.delay = min(self.delay, 4 - elapsed % 4)
         return palette[int(elapsed // 4) % len(palette)]
@@ -272,7 +314,7 @@ class Ring:
         device = self.devices.get(self.server.device_id)
         if not device or not device.led_anim_capable:
             raise ValueError("Select a connected Dot with ring support.")
-        if self.enabled or self.broadcast or self.test_config:
+        if self.enabled or self.broadcast or self.private_colors or self.test_config:
             raise ValueError("This Dot already has an active notification or test.")
         if self.server.mic_muted or device.is_busy() or device.timer_alarm_ringing or device.speaker_busy:
             raise ValueError("This Dot is muted or busy. Try again when it is idle.")
@@ -372,15 +414,14 @@ class Ring:
         if device.is_busy() or device.timer_alarm_ringing:
             return
         style = self.broadcast_style or data["style"]
-        color = self.private_color(now, data, style)
-        if color:
-            frame = ("pending", "private", "private", "pulse", color, 4000)
-            if owner != frame or now >= until:
-                await self.send_frame(device, frame, dict(pattern="pulse", colors=[list(color)],
-                                                          periodMs=4000, ttlSec=25), now + 12)
-            return
+        choice = self.private_choice(now, data, style)
+        if choice:
+            level, color = choice
+            style = SN_STYLES[level or "medium"]
+            arrival = choice == self.private_arrival and now < self.private_until
+        else:
+            arrival = now < self.arrival_until
         profile = data["phases"][style]
-        arrival = now < self.arrival_until
         phase = "arrival" if arrival else "pending"
         ring = profile[phase] or style
         direct = profile.get(phase + "Ring")
@@ -388,6 +429,14 @@ class Ring:
             pattern, colors, period = direct["pattern"], direct["colors"], direct["periodMs"]
         else:
             pattern, colors, period = (self.test_config or preferences).animation(ring)
+        if choice and not profile["overrideRecipientColor"]:
+            # Preserve dark pixels and relative trail intensity for moving rings.
+            peak = max(map(max, colors)) or 1
+            colors = [[round(channel * max(pixel) / peak) for channel in color] for pixel in colors]
+            if Preferences.steady_red({"pattern": pattern, "colors": colors}):
+                pattern, period = "pulse", 4000
+        if choice:
+            ring = "private " + (level or "legacy")
         brightness = profile.get(phase + "Brightness", profile["brightness"])
         if brightness != 100:
             colors = [[round(c * brightness / 100) for c in rgb] for rgb in colors]
@@ -416,16 +465,21 @@ class Ring:
             await self.send_frame(device, frame, anim, now + cycle * math.ceil(12 / cycle))
             self.next_cue = now + (cycle / 4 if synced else max(.04, cycle / 2 - .125))
         if arrival:
-            self.delay = min(self.delay, self.arrival_until - now)
-            if self.cue_pending:
-                self.cue_pending = False
+            end = self.private_until if choice else self.arrival_until
+            self.delay = min(self.delay, end - now)
+            cue_pending = self.private_cue if choice else self.cue_pending
+            if cue_pending:
+                if choice:
+                    self.private_cue = False
+                else:
+                    self.cue_pending = False
                 await self.play_chime(device, data["sounds"][style], profile["arrivalLevel"])
         else:
             self.cue_pending = False
             if now >= self.next_cue:
                 self.next_cue += (1 + int((now - self.next_cue) / interval)) * interval
                 late = now - (self.next_cue - interval)
-                if not synced or late < cycle / 2:
+                if (not choice or level) and (not synced or late < cycle / 2):
                     await self.play_chime(device, profile["pendingSound"], profile["level"],
                                           period if synced else 0, late)
             self.delay = min(self.delay, self.next_cue - now)
@@ -447,7 +501,7 @@ class Ring:
         data = (self.test_config or preferences).data
         if not data["audible"] or name == "Silent" or level == 0:
             return
-        if (not (self.enabled or self.broadcast or self.test_config) or not data["enabled"]
+        if (not (self.enabled or self.broadcast or self.private_colors or self.test_config) or not data["enabled"]
                 or not data["audible"] or self.server.mic_muted
                 or self.server.output_mute.muted or device.is_busy() or device.speaker_busy
                 or device.timer_alarm_ringing or self.devices.get(self.server.device_id) is not device):
@@ -613,7 +667,9 @@ class Preferences:
             sound = item.get("pendingSound", default_sound)
             level = item.get("level", 1 if key == INFO else 40 if key == CRITICAL else 10)
             arrival_level = item.get("arrivalLevel", 100)
-            brightness = item.get("brightness", 100)
+            brightness = item.get("brightness", 30 if key == SN_STYLES["minimum"] else 100)
+            if key in SN_STYLES.values() and type(item.get("overrideRecipientColor", False)) is not bool:
+                raise ValueError("Invalid recipient color override.")
             if any(type(v) is not int or not 0 <= v <= 100 for v in (level, arrival_level)):
                 raise ValueError("Choose volumes from 0 to 100%.")
             if type(brightness) is not int or not 1 <= brightness <= 100:
@@ -625,6 +681,8 @@ class Preferences:
             profiles[key] = dict(arrival=arrival, pending=pending, pendingSound=sound, level=level,
                                  arrivalLevel=arrival_level, brightness=brightness,
                                  priority=priority, autoClear=timeout)
+            if key in SN_STYLES.values():
+                profiles[key]["overrideRecipientColor"] = item.get("overrideRecipientColor", False)
             for phase in ("arrival", "pending"):
                 field = phase + "Ring"
                 if field in item:
