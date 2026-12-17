@@ -635,7 +635,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                     name="Notification Ring", icon="mdi:bell-ring")
                 yield api_pb2.ListEntitiesSelectResponse(
                     key=STYLE_KEY, object_id="notification_pattern",
-                    name="Notification Pattern", options=list(em_notification.PRESETS),
+                    name="Notification Pattern", options=em_notification.preferences.options(True),
                     icon="mdi:palette")
             yield api_pb2.ListEntitiesDoneResponse()
             return
@@ -647,7 +647,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             if self._device_has("led_anim"):
                 ring = self._owning_server.ring
                 yield api_pb2.SwitchStateResponse(key=RING_KEY, state=ring.enabled)
-                yield api_pb2.SelectStateResponse(key=STYLE_KEY, state=ring.style)
+                yield api_pb2.SelectStateResponse(key=STYLE_KEY, state=em_notification.preferences.label(ring.style))
             # Otherwise HA shows "unknown" until the button is next pressed.
             if self._mic_capable:
                 yield self._mic_muted_msg()
@@ -712,8 +712,8 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 yield api_pb2.SwitchStateResponse(key=RING_KEY, state=ring.enabled)
                 return
             if isinstance(msg, api_pb2.SelectCommandRequest) and msg.key == STYLE_KEY:
-                ring.configure(ring.enabled, msg.state)
-                yield api_pb2.SelectStateResponse(key=STYLE_KEY, state=ring.style)
+                ring.configure(ring.enabled, em_notification.preferences.resolve(msg.state))
+                yield api_pb2.SelectStateResponse(key=STYLE_KEY, state=em_notification.preferences.label(ring.style))
                 return
 
         if isinstance(msg, api_pb2.MediaPlayerCommandRequest):
@@ -2482,7 +2482,7 @@ class ControllerProtocol(SatelliteServerProtocol):
         elif isinstance(msg, api_pb2.SelectCommandRequest) and msg.key == STYLE_KEY:
             prefs = em_notification.preferences
             if msg.state in prefs.options():
-                self.fleet.save(dict(prefs.data, style=msg.state))
+                self.fleet.save(dict(prefs.data, style=prefs.resolve(msg.state)))
             yield from self.settings_states()
         elif isinstance(msg, api_pb2.SwitchCommandRequest) and msg.key == ENABLE_KEY:
             self.fleet.save(dict(em_notification.preferences.data, enabled=msg.state))
@@ -2497,7 +2497,7 @@ class ControllerProtocol(SatelliteServerProtocol):
     def settings_states(self):
         data = em_notification.preferences.data
         yield api_pb2.SwitchStateResponse(key=ENABLE_KEY, state=data["enabled"])
-        yield api_pb2.SelectStateResponse(key=STYLE_KEY, state=data["style"])
+        yield api_pb2.SelectStateResponse(key=STYLE_KEY, state=em_notification.preferences.label(data["style"]))
 
 
 class ControllerEndpoint:
@@ -2508,8 +2508,12 @@ class ControllerEndpoint:
     def save(self, data, publish=False):
         prefs = em_notification.preferences
         old = prefs.options()
+        old_builtin = prefs.options(True)
         prefs.save(data)
+        renamed = old_builtin != prefs.options(True)
         for server in _servers.values():
+            if renamed and server.get_satellite() and "led_anim" in server.capabilities:
+                server.get_satellite().disconnect()
             if server.ring.broadcast or server.ring.enabled:
                 server.ring.wake.set()
         if publish and self.client:

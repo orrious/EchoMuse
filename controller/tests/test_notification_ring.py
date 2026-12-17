@@ -237,3 +237,30 @@ class NotificationPreferencesTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     prefs.save(dict(data, custom={"Amber": dict(spec, **bad)}))
             self.assertEqual(prefs.data, restored.data)
+
+    def test_rename_override_reload_reset(self):
+        from em_notification import Preferences, scaled_chime
+        with tempfile.TemporaryDirectory() as folder:
+            prefs = Preferences(Path(folder) / "settings.json")
+            key = "Yellow slow pulse"
+            spec = dict(pattern="pulse", colors=[[25,120,45]], periodMs=2000)
+            prefs.save(dict(prefs.data, labels={key:"Front door"}, overrides={key:spec},
+                            phases={key:dict(arrivalLevel=37,level=18,brightness=62)},
+                            custom={"Desk":spec}))
+            restored = Preferences(prefs.path)
+            restored.load()
+            self.assertEqual(restored.resolve("Front door"), key)
+            self.assertIn("Front door", restored.options(True))
+            self.assertEqual(restored.animation(), ("pulse", [[25,120,45]], 2000))
+            self.assertEqual(restored.data["phases"][key]["arrivalLevel"],37)
+            self.assertEqual(restored.data["phases"][key]["level"],18)
+            self.assertEqual(restored.data["phases"][key]["brightness"],62)
+            for bad in ("", "Desk", "Green pulse", "Red steady"):
+                with self.assertRaises(ValueError):
+                    restored.save(dict(restored.data, labels={key:bad}))
+            restored.save(dict(restored.data,labels={"Desk":"Mailbox"},overrides={},phases={}))
+            self.assertEqual(restored.animation(), PRESETS[key])
+            self.assertEqual(restored.resolve("Mailbox"),"Desk")
+            self.assertEqual(restored.data["phases"][key]["arrivalLevel"],100)
+            self.assertEqual(restored.data["phases"][key]["level"],10)
+            self.assertEqual(scaled_chime("Silver bells",0),bytes(48000))

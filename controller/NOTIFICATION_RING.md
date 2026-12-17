@@ -150,3 +150,19 @@ the preview, independently of household audio. The device still honors mute.
 The preview uses the current pattern or unsaved draft. It never creates an
 inbox entry or changes the saved pattern. Selecting a new Controller pattern
 itself still changes the household default.
+
+## Edit or rename a pattern
+
+Select a built-in or custom pattern and choose Edit pattern. Change its name,
+animation, palette, timing, brightness, and each phase's sound and volume.
+Volume scales the cue relative to the Dot's playback volume. Zero silences
+that phase. A phase set to Use this style follows your edited colors. A
+phase that points to another ring uses that ring's animation and colors.
+
+Preview on a Dot or in the browser before saving. Save changes updates the
+existing pattern. Cancel discards the draft. Restore default resets one
+built-in pattern, including its original name, sounds and levels.
+
+Pattern references use stable internal identifiers. Home Assistant's ESPHome
+pickers refresh on rename through a brief reconnect. Update any external
+automation that selects an option by its old display name.

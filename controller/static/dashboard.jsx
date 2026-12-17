@@ -11040,6 +11040,26 @@ function NotificationSettings({devices}) {
     return ()=>clearInterval(timer);
   },[running]);
   if (!cfg) return <div role="status">{note || 'Loading notification styles…'}</div>;
+  const label = key => cfg.labels?.[key] || key;
+  const keys = [...Object.keys(cfg.presets),...Object.keys(cfg.custom)];
+  function draftConfig() {
+    const {name,sound:cue,profile:phases,original,...style}=edit;
+    let key=original || name.trim();
+    if (!original && (!/^[a-zA-Z0-9_][a-zA-Z0-9_ .-]{0,39}$/.test(key) || keys.some(k=>k.toLowerCase()===key.toLowerCase()))) {
+      key='Pattern '+Math.random().toString(36).slice(2,12);
+    }
+    const bucket=Object.hasOwn(cfg.presets,key)?'overrides':'custom';
+    return {style:key,[bucket]:{...cfg[bucket],[key]:style},
+      labels:{...cfg.labels,[key]:name.trim()||key},sounds:{...cfg.sounds,[key]:cue},phases:{...cfg.phases,[key]:phases}};
+  }
+  function restore() {
+    if (!window.confirm('Restore the original name, colors, timing and sounds for '+cfg.style+'?')) return;
+    const changes={};
+    for(const key of ['overrides','labels','sounds','phases']){
+      changes[key]={...cfg[key]};delete changes[key][cfg.style];
+    }
+    save(changes);
+  }
   const sound = edit ? edit.sound : cfg.sounds[cfg.style];
   const profile = edit ? edit.profile : cfg.phases[cfg.style];
   function setPhase(change) {
@@ -11061,12 +11081,9 @@ function NotificationSettings({devices}) {
       if (target) {
         const body={device_id:target,style:cfg.style,audible:includeSound,phase};
         if (edit) {
-          const {name,sound:cue,profile:phases,...style}=edit;
-          let key='Test style';
-          const names=[...Object.keys(cfg.presets),...Object.keys(cfg.custom)];
-          while(names.some(n=>n.toLowerCase()===key.toLowerCase())) key+='X';
-          body.style=key;
-          body.draft={custom:{...cfg.custom,[key]:style},sounds:{...cfg.sounds,[key]:cue},phases:{...cfg.phases,[key]:phases}};
+          const draft=draftConfig();
+          body.style=draft.style;
+          body.draft={custom:cfg.custom,overrides:cfg.overrides,...draft};
         }
         const result=await API.post(testUrl,body);
         setSeconds(Math.ceil(result.duration));
@@ -11081,7 +11098,8 @@ function NotificationSettings({devices}) {
       for (const part of ['arrival','pending']) {
         if (phase!=='both' && part!==phase) continue;
         const pending=part==='pending';
-        const choice=cfg.presets[profile[part]]||cfg.custom[profile[part]]||spec;
+        const key=profile[part];
+        const choice=(!key || key===edit?.original)?spec:(cfg.overrides?.[key]||cfg.presets[key]||cfg.custom[key]);
         const ring=Array.isArray(choice)?{pattern:choice[0],colors:choice[1],periodMs:choice[2]}:choice;
         const cue=pending?profile.pendingSound:sound;
         const sync=pending && ring.pattern==='pulse' && cue==='Gentle pulse';
@@ -11098,7 +11116,7 @@ function NotificationSettings({devices}) {
       const start=ctx.currentTime+.03;
       for (const {pending,ring,cue,sync,buffer,offset} of segments) {
         const cycle=ring.pattern==='pulse'?Math.max(.4,Math.min(10,ring.periodMs/1000)):4;
-        const volume=pending?profile.level/100:1;
+        const volume=(pending?profile.level:(profile.arrivalLevel??100))/100;
         const interval=sync?cycle:cycle*Math.ceil(1.5/cycle);
         const first=pending?(sync?cycle/4:ring.pattern==='flash'?4:cycle/2-.125):0;
         for(let t=offset+first;t<duration;t+=interval) {
@@ -11142,7 +11160,7 @@ function NotificationSettings({devices}) {
     finally {setSending(false);}
   }
   const selected = cfg.presets[cfg.style];
-  const spec = edit || (Array.isArray(selected)
+  const spec = edit || cfg.overrides?.[cfg.style] || (Array.isArray(selected)
     ? {pattern:selected[0], colors:selected[1], periodMs:selected[2]} : cfg.custom[cfg.style]);
   const field = {padding:'9px 12px', maxWidth:'100%', minWidth:0, color:'var(--text)', background:'var(--card)', border:'1px solid var(--border-hard)', borderRadius:8};
   const row = {display:'flex', alignItems:'center', flexWrap:'wrap', gap:12};
@@ -11166,7 +11184,7 @@ function NotificationSettings({devices}) {
           !colors.every(c=>Array.isArray(c) && c.length===3 && c.every(v=>Number.isInteger(v)&&v>=0&&v<=255)) ||
           !Number.isInteger(periodMs)) throw Error('Choose an EchoMuse style JSON file.');
       if (!Object.hasOwn(cfg.chimes,sound)) throw Error('Unknown notification sound.');
-      if (!profile || !Object.hasOwn(cfg.chimes,profile.pendingSound) || ![5,10,25,50,100].includes(profile.level) ||
+      if (!profile || !Object.hasOwn(cfg.chimes,profile.pendingSound) || !(Number.isInteger(profile.level)&&profile.level>=0&&profile.level<=100) ||
           ![profile.arrival,profile.pending].every(n=>n==='' || Object.hasOwn(cfg.presets,n) || Object.hasOwn(cfg.custom,n)))
         throw Error('Check the phase settings and import referenced rings first.');
       setEdit({name,pattern,colors,periodMs,sound,profile}); setNote('Review the imported style, then save.');
@@ -11174,8 +11192,7 @@ function NotificationSettings({devices}) {
   }
   const duration = Math.max(400,Math.min(10000,spec.periodMs || 1000));
   const rotating = ['spin','rotate'].includes(spec.pattern);
-  const collision = edit && [...Object.keys(cfg.presets),...Object.keys(cfg.custom)]
-    .some(n=>n.toLowerCase()===edit.name.trim().toLowerCase());
+  const collision = edit && keys.some(n=>n!==edit.original && [n,label(n)].some(v=>v.toLowerCase()===edit.name.trim().toLowerCase()));
   return <div style={{display:'grid',gap:18,color:'var(--text)'}}>
     <style>{`@keyframes emRingRotate{to{transform:rotate(360deg)}} @keyframes emRingPulse{0%,100%{opacity:.15}50%{opacity:1}}
       @media(prefers-reduced-motion:reduce){.em-ring-example{animation:none!important}}`}</style>
@@ -11186,7 +11203,7 @@ function NotificationSettings({devices}) {
     <div style={{...row,background:'var(--card)',padding:18,borderRadius:16,gap:22}}>
       <div style={{background:'#171b22',borderRadius:'50%',padding:8}}>
         <svg className="em-ring-example" width="106" height="106" viewBox="0 0 100 100" aria-label="Ring preview"
-          style={{display:'block',opacity:previewRing?.opacity,animation:previewRing?'none':rotating?'emRingRotate '+(Math.max(50,Math.min(10000,spec.periodMs))*12)+'ms steps(12) infinite':(spec.pattern==='flash'||spec.pattern==='pulse')?'emRingPulse '+duration+'ms ease-in-out infinite':'none'}}>
+          style={{display:'block',filter:'brightness('+ (profile.brightness??100)+'%)',opacity:previewRing?.opacity,animation:previewRing?'none':rotating?'emRingRotate '+(Math.max(50,Math.min(10000,spec.periodMs))*12)+'ms steps(12) infinite':(spec.pattern==='flash'||spec.pattern==='pulse')?'emRingPulse '+duration+'ms ease-in-out infinite':'none'}}>
           {Array.from({length:12},(_,i)=><circle key={i} cx="50" cy="9" r="6" transform={'rotate('+i*30+' 50 50)'}
             fill={previewRing?previewHex(previewRing.colors[i%previewRing.colors.length]):spec.pattern==='spin' && i!==0 && i!==11?'#343944':previewHex(spec.colors[i%spec.colors.length])}/>)}
         </svg>
@@ -11195,7 +11212,7 @@ function NotificationSettings({devices}) {
         <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(175px,1fr))',gap:12}}>
           <label>Controller pattern
             <select style={{...field,width:'100%',marginTop:6}} disabled={locked||!!edit} value={edit?'':cfg.style} onChange={e=>save({style:e.target.value})}>
-              {edit?<option value="">Current draft</option>:[...Object.keys(cfg.presets),...Object.keys(cfg.custom)].map(n=><option key={n}>{n}</option>)}
+              {edit?<option value="">{edit.name||"Current draft"}</option>:keys.map(n=><option key={n} value={n}>{label(n)}</option>)}
             </select>
           </label>
           <label>Preview device
@@ -11206,6 +11223,7 @@ function NotificationSettings({devices}) {
           </label>
         </div>
         <div style={row}>
+          {!edit && <Pill small accent disabled={locked} onClick={()=>{setEdit({...spec,original:cfg.style,name:label(cfg.style),sound,profile});setNote('');}}>Edit pattern</Pill>}
           <Pill small accent={!running} danger={!!running} disabled={sending||(!running&&(busy||unavailable))} onClick={()=>runPreview()}>
             {running?'Stop preview · '+seconds+'s':'Preview pattern'}
           </Pill>
@@ -11214,6 +11232,29 @@ function NotificationSettings({devices}) {
         <div style={{color:'var(--muted)',fontSize:13}}>Home Assistant uses this pattern for controller broadcasts. Use Critical red flash for urgent alerts. Steady red is reserved for microphone mute.</div>
       </div>
     </div>
+    {edit && <div style={{display:'grid',gap:14}}>
+      <div style={row}>
+        <label>Pattern name <input disabled={locked} style={field} placeholder="Pattern name" aria-label="Pattern name" maxLength={40} value={edit.name} onChange={e=>setEdit({...edit,name:e.target.value})}/></label>
+        <select disabled={locked} aria-label="Animation" style={field} value={edit.pattern} onChange={e=>{
+          const pattern=e.target.value;
+          setEdit({...edit,pattern,periodMs:pattern==='flash'?1000:pattern==='pulse'?3000:pattern==='solid'?0:120,
+            colors:pattern==='spin'?[edit.colors[0],edit.colors[1]||[20,20,20]]:edit.colors});
+        }}>{['solid','pulse','spin','rotate','flash'].map(p=><option key={p} value={p}>{p[0].toUpperCase()+p.slice(1)}</option>)}</select>
+        {edit.pattern!=='solid' && <label>{rotating?'Step':'Cycle'} (ms) <input style={{...field,width:90}} type="number" min={edit.pattern==='flash'?800:rotating?50:400} max={edit.pattern==='flash'?1800:10000} disabled={locked} value={edit.periodMs} onChange={e=>setEdit({...edit,periodMs:Number(e.target.value)})}/></label>}
+      </div>
+      <div style={row}>{edit.colors.map((c,i)=><input key={i} disabled={locked} type="color" aria-label={'Color '+(i+1)} value={hex(c)} onChange={e=>{
+        const colors=[...edit.colors]; colors[i]=e.target.value.slice(1).match(/../g).map(s=>parseInt(s,16));setEdit({...edit,colors});
+      }}/>)}
+      {edit.pattern!=='spin' && <>
+        <Pill small disabled={locked||edit.colors.length>=12} onClick={()=>setEdit({...edit,colors:[...edit.colors,[25,100,170]]})}>Add color</Pill>
+        <Pill small disabled={locked||edit.colors.length===1} onClick={()=>setEdit({...edit,colors:edit.colors.slice(0,-1)})}>Remove last</Pill>
+      </>}</div>
+      <label>Ring brightness · {profile.brightness??100}%
+        <input type="range" style={{width:'100%'}} min={1} max={100} disabled={locked} value={profile.brightness??100}
+          onChange={e=>setPhase({brightness:Number(e.target.value)})}/>
+      </label>
+      {edit.original && edit.name.trim()!==label(edit.original) && <div>Renaming updates Home Assistant pickers. Check automations that use the old name.</div>}
+    </div>}
     <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(245px,1fr))',gap:14}}>
       {['arrival','pending'].map(phase=>{
         const pending = phase==='pending';
@@ -11225,16 +11266,17 @@ function NotificationSettings({devices}) {
           <label>Ring <select aria-label={title+' ring'} style={{...field,width:'100%'}} disabled={locked} value={profile[phase]}
             onChange={e=>setPhase({[phase]:e.target.value})}>
             <option value="">Use this style</option>
-            {[...Object.keys(cfg.presets),...Object.keys(cfg.custom)].map(n=><option key={n}>{n}</option>)}
+            {keys.map(n=><option key={n} value={n}>{label(n)}</option>)}
           </select></label>
           <label>Sound <select aria-label={title+' sound'} style={{...field,width:'100%'}} disabled={locked} value={cue}
             onChange={e=>pending ? setPhase({pendingSound:e.target.value}) : edit ? setEdit({...edit,sound:e.target.value}) : save({sounds:{...cfg.sounds,[cfg.style]:e.target.value}})}>
             {Object.keys(cfg.chimes).map(n=><option key={n}>{n}</option>)}
           </select></label>
-          {pending && <label>Relative volume <select style={field} value={profile.level} disabled={locked || cue==='Silent'}
-            onChange={e=>setPhase({level:Number(e.target.value)})}>
-            {[5,10,25,50,100].map(n=><option key={n} value={n}>{n}%</option>)}
-          </select></label>}
+          <label>{title} volume · {pending?profile.level:(profile.arrivalLevel??100)}%
+            {edit && <input type="range" aria-label={title+' volume'} style={{width:'100%'}} min={0} max={100} disabled={locked||cue==='Silent'}
+              value={pending?profile.level:(profile.arrivalLevel??100)}
+              onChange={e=>setPhase({[pending?'level':'arrivalLevel']:Number(e.target.value)})}/>}
+          </label>
           <Pill small disabled={locked||unavailable} onClick={()=>runPreview(phase)}>Preview {phase}</Pill>
         </div>;
       })}
@@ -11243,31 +11285,16 @@ function NotificationSettings({devices}) {
       <Pill accent disabled={locked} onClick={()=>{setEdit({...spec,name:'',sound,profile});setNote('');}}>Create style</Pill>
       <label style={{cursor:'pointer',textDecoration:'underline'}}>Import JSON<input type="file" accept=".json,application/json" hidden disabled={locked}
         onChange={e=>{readFile(e.target.files[0]);e.target.value='';}}/></label>
-      <a style={{color:'var(--text)'}} download={cfg.style+'.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({name:cfg.style,...spec,sound,profile},null,2))}>Export style</a>
+      <a style={{color:'var(--text)'}} download={label(cfg.style)+'.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({name:label(cfg.style),...spec,sound,profile},null,2))}>Export style</a>
+      {Array.isArray(selected) && <Pill disabled={locked} onClick={restore}>Restore default</Pill>}
       {!Array.isArray(selected) && <Pill danger disabled={locked} onClick={()=>{
-        if (!window.confirm('Delete '+cfg.style+' and restore the yellow pulse?')) return;
+        if (!window.confirm('Delete '+label(cfg.style)+' and restore the yellow pulse?')) return;
         const custom={...cfg.custom}; delete custom[cfg.style]; save({custom,style:'Yellow slow pulse'});
       }}>Delete style</Pill>}
     </div> : <>
-      <div style={row}>
-        <input style={field} placeholder="Style name" aria-label="Style name" maxLength={40} value={edit.name} onChange={e=>setEdit({...edit,name:e.target.value})}/>
-        <select aria-label="Animation" style={field} value={edit.pattern} onChange={e=>{
-          const pattern=e.target.value;
-          setEdit({...edit,pattern,periodMs:pattern==='flash'?1000:pattern==='pulse'?3000:pattern==='solid'?0:120,
-            colors:pattern==='spin'?[edit.colors[0],edit.colors[1]||[20,20,20]]:edit.colors});
-        }}>{['solid','pulse','spin','rotate','flash'].map(p=><option key={p} value={p}>{p[0].toUpperCase()+p.slice(1)}</option>)}</select>
-        {edit.pattern!=='solid' && <label>{rotating?'Step':'Cycle'} (ms) <input style={{...field,width:90}} type="number" min={rotating?50:400} max={10000} value={edit.periodMs} onChange={e=>setEdit({...edit,periodMs:Number(e.target.value)})}/></label>}
-      </div>
-      <div style={row}>{edit.colors.map((c,i)=><input key={i} type="color" aria-label={'Color '+(i+1)} value={hex(c)} onChange={e=>{
-        const colors=[...edit.colors]; colors[i]=e.target.value.slice(1).match(/../g).map(s=>parseInt(s,16));setEdit({...edit,colors});
-      }}/>)}
-      {edit.pattern!=='spin' && <>
-        <Pill small disabled={edit.colors.length>=12} onClick={()=>setEdit({...edit,colors:[...edit.colors,[25,100,170]]})}>Add color</Pill>
-        <Pill small disabled={edit.colors.length===1} onClick={()=>setEdit({...edit,colors:edit.colors.slice(0,-1)})}>Remove last</Pill>
-      </>}</div>
       <div style={row}><Pill accent disabled={locked || collision || !edit.name.trim()} onClick={()=>{
-        const {name,sound,profile,...style}=edit;save({style:name.trim(),phases:{...cfg.phases,[name.trim()]:profile},sounds:{...cfg.sounds,[name.trim()]:sound},custom:{...cfg.custom,[name.trim()]:style}});
-      }}>Save and select</Pill><Pill disabled={locked} onClick={()=>{setEdit(null);setNote('');}}>Cancel</Pill>
+        save(draftConfig());
+      }}>{edit.original?'Save changes':'Save and select'}</Pill><Pill disabled={locked} onClick={()=>{setEdit(null);setNote('');}}>Cancel</Pill>
       {collision && <span>Choose a new name.</span>}</div>
     </>}
     <div role="status" style={{color:'var(--muted)'}}>{busy?'Saving…':note}</div>

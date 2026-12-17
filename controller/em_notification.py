@@ -120,14 +120,13 @@ def chime_pcm(name):
 CHIME_AUDIO = {name: chime_pcm(name) for name in CHIMES}
 
 
-def quiet_cue(pcm, level):
-    from array import array
-    samples = array("h", pcm)
-    return array("h", (round(v * level / 100) for v in samples)).tobytes()
-
-
-LEVELS = (5, 10, 25, 50, 100)
-QUIET_AUDIO = {(k, level): quiet_cue(v, level) for k, v in CHIME_AUDIO.items() for level in LEVELS[:-1]}
+@lru_cache(maxsize=32)
+def scaled_chime(name, level):
+    import numpy as np
+    if level == 100:
+        return CHIME_AUDIO[name]
+    samples = np.frombuffer(CHIME_AUDIO[name], dtype="<i2")
+    return np.rint(samples * (level / 100)).astype("<i2").tobytes()
 
 
 @lru_cache(maxsize=16)
@@ -283,6 +282,8 @@ class Ring:
         phase = "arrival" if arrival else "pending"
         ring = profile[phase] or style
         pattern, colors, period = (self.test_config or preferences).animation(ring)
+        if profile["brightness"] != 100:
+            colors = [[round(c * profile["brightness"] / 100) for c in rgb] for rgb in colors]
         frame = (phase, style, ring, pattern, colors, period)
         changed = owner != frame
         cycle = period / 1000 if pattern == "pulse" else 4
@@ -311,7 +312,7 @@ class Ring:
             self.delay = min(self.delay, self.arrival_until - now)
             if self.cue_pending:
                 self.cue_pending = False
-                await self.play_chime(device, data["sounds"][style], 100)
+                await self.play_chime(device, data["sounds"][style], profile["arrivalLevel"])
         else:
             self.cue_pending = False
             if now >= self.next_cue:
@@ -337,9 +338,8 @@ class Ring:
 
     async def play_chime(self, device, name, level, period=0, late=0):
         data = (self.test_config or preferences).data
-        if not data["audible"] or name == "Silent":
+        if not data["audible"] or name == "Silent" or level == 0:
             return
-        pcm = CHIME_AUDIO[name] if level == 100 else QUIET_AUDIO[name, level]
         if (not (self.enabled or self.broadcast or self.test_config) or not data["enabled"]
                 or not data["audible"] or self.server.mic_muted
                 or self.server.output_mute.muted or device.is_busy() or device.speaker_busy
@@ -349,6 +349,8 @@ class Ring:
             pcm = pulse_pcm(period, level)[int(late * 48000) * 2:]
             if not pcm:
                 return
+        else:
+            pcm = scaled_chime(name, level)
         device.cancel_event.clear()
         await play_pcm(device, pcm)
 
@@ -387,11 +389,14 @@ class Preferences:
         custom = data.get("custom")
         if not isinstance(custom, dict) or len(custom) > 24:
             raise ValueError("Choose up to 24 custom styles.")
+        overrides = data.get("overrides", {})
+        if not isinstance(overrides, dict) or not overrides.keys() <= PRESETS.keys():
+            raise ValueError("Only built-in styles can have overrides.")
         names = {name.casefold() for name in PRESETS}
         clean = {}
-        for name, spec in custom.items():
+        for name, spec in {**custom, **overrides}.items():
             if (not isinstance(name, str) or not re.fullmatch(r"[\w][\w .-]{0,39}", name)
-                    or name.strip() != name or name.casefold() in names):
+                    or name.strip() != name or (name.casefold() in names and name not in overrides)):
                 raise ValueError("Use a unique style name of 1–40 characters.")
             names.add(name.casefold())
             if not isinstance(spec, dict) or spec.get("pattern") not in ("solid", "pulse", "spin", "rotate", "flash"):
@@ -415,6 +420,9 @@ class Preferences:
             elif type(period) is not int or not (400 if pattern == "pulse" else 50) <= period <= 10000:
                 raise ValueError("Use 400–10000 ms for pulses or 50–10000 ms per rotation step.")
             clean[name] = dict(pattern=pattern, colors=colors, periodMs=period)
+        if custom.keys() & PRESETS.keys():
+            raise ValueError("Use a unique custom style name.")
+        overrides = {name: clean.pop(name) for name in overrides}
         style = data.get("style")
         if style == "Red steady":
             style = CRITICAL
@@ -431,6 +439,20 @@ class Preferences:
             if not isinstance(cue, str) or cue not in CHIMES:
                 raise ValueError("Choose a supported chime.")
             choices[key] = cue
+        labels = data.get("labels", {})
+        if not isinstance(labels, dict):
+            raise ValueError("Invalid pattern names.")
+        display = {}
+        reserved = {key.casefold(): key for key in choices}
+        for key in choices:
+            label = labels.get(key, key)
+            if (not isinstance(label, str) or not 1 <= len(label.strip()) <= 40
+                    or not label.isprintable() or label != label.strip()
+                    or reserved.get(label.casefold(), key) != key
+                    or label.casefold() == "red steady"):
+                raise ValueError("Use a unique pattern name of 1–40 characters.")
+            reserved[label.casefold()] = key
+            display[key] = label
         phases = data.get("phases", {})
         if not isinstance(phases, dict):
             raise ValueError("Invalid notification phases.")
@@ -447,15 +469,20 @@ class Preferences:
                 pending = CRITICAL
             sound = item.get("pendingSound", "Gentle pulse")
             level = item.get("level", 10)
-            if type(level) is not int or level not in LEVELS:
-                raise ValueError("Choose a supported pending volume.")
+            arrival_level = item.get("arrivalLevel", 100)
+            brightness = item.get("brightness", 100)
+            if any(type(v) is not int or not 0 <= v <= 100 for v in (level, arrival_level)):
+                raise ValueError("Choose volumes from 0 to 100%.")
+            if type(brightness) is not int or not 1 <= brightness <= 100:
+                raise ValueError("Choose brightness from 1 to 100%.")
             if not isinstance(sound, str) or sound not in CHIMES:
                 raise ValueError("Choose a supported pending sound.")
             if any(not isinstance(v, str) or (v and v not in choices) for v in (arrival, pending)):
                 raise ValueError("Choose existing rings for both phases.")
-            profiles[key] = dict(arrival=arrival, pending=pending, pendingSound=sound, level=level)
+            profiles[key] = dict(arrival=arrival, pending=pending, pendingSound=sound, level=level,
+                                 arrivalLevel=arrival_level, brightness=brightness)
         return dict(enabled=data["enabled"], style=style, custom=clean, phases=profiles,
-                    audible=audible, sounds=choices)
+                    audible=audible, sounds=choices, overrides=overrides, labels=display)
 
     def save(self, data):
         clean = self.validate(data)
@@ -464,14 +491,20 @@ class Preferences:
         tmp.replace(self.path)
         self.data = clean
 
-    def options(self):
-        return [*PRESETS, *self.data["custom"]]
+    def label(self, key):
+        return self.data["labels"].get(key, key)
+
+    def options(self, builtins_only=False):
+        return [self.label(k) for k in (PRESETS if builtins_only else self.data["labels"])]
+
+    def resolve(self, label):
+        return next((k for k, v in self.data["labels"].items() if v == label), None)
 
     def animation(self, style=None):
         style = style or self.data["style"]
-        if style in PRESETS:
+        spec = self.data["overrides"].get(style) or self.data["custom"].get(style)
+        if spec is None:
             return PRESETS[style]
-        spec = self.data["custom"][style]
         return spec["pattern"], spec["colors"], spec["periodMs"]
 
 
