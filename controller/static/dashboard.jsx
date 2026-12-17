@@ -11003,6 +11003,64 @@ function DeployAllModal({ release, devices, deployState, onStarted, onDismiss, o
 // ─── SettingsPanel ─────────────────────────────────────────────────────────────
 // Gear icon → modal with two tabs: Fleet Config and Account.
 
+function NotificationActivity({view}) {
+  const endpoint='/api/notifications/active';
+  const [data,setData]=useState(null);
+  const [error,setError]=useState('');
+  const [pending,setPending]=useState(false);
+  useEffect(()=>{
+    let closed=false;
+    async function refresh(){
+      try {
+        const result=await API.get(endpoint);
+        if(!closed){setData(result);setError('');}
+      } catch(e){if(!closed)setError(e.message||'Unable to load notifications.');}
+    }
+    if(!pending)refresh();
+    const timer=!pending && setInterval(refresh,4000);
+    return ()=>{closed=true;clearInterval(timer);};
+  },[pending]);
+  async function send(action,key){
+    setPending(true);
+    try {setData(await API.post(endpoint,{action,key}));setError('');}
+    catch(e){setError(e.error||e.message||'Could not update indicator.');}
+    finally{setPending(false);}
+  }
+  const card={display:'flex',gap:12,alignItems:'center',background:'var(--card)',borderRadius:12,padding:14};
+  const meta={color:'var(--muted)',fontSize:13,marginTop:5,lineHeight:1.5,overflowWrap:'anywhere'};
+  const expiry=t=>t?new Date(t*1000).toLocaleTimeString():'Until cleared';
+  if(!data)return <div role="status">{error||'Loading…'}</div>;
+  return <div style={{display:'grid',gap:12}}>
+    {error && <div role="alert">{error}</div>}
+    {view==='active'?<>
+      <div>Active notifications ({data.active.length})</div>
+      <div style={meta}>Clearing a private indicator hides it on its target Dots. The message stays in Supernotify. A switch controlled by an automation may turn back on.</div>
+      {data.active.length===0 && <div style={card}>No active notifications.</div>}
+      {data.active.map(a=><div style={card} key={a.action+a.key}>
+        <div style={{flex:1,minWidth:0}}>
+          <strong>{a.name}</strong>
+          <div style={meta}>{a.owner} · Priority {a.priority} · {a.targets.join(', ')}</div>
+          <div style={meta}>{a.action==='clear'?'ID '+a.key.slice(0,8)+' · Renewable until ':a.expires?'Expires ':''}{expiry(a.expires)}</div>
+        </div>
+        <Pill disabled={pending} onClick={()=>send(a.action,a.key)}>Clear</Pill>
+      </div>)}
+    </>:<>
+      <strong>Supernotify · {data.renewed>Date.now()/1000?'Connected':data.paired?'Waiting for sync':'Not paired'}</strong>
+      <div style={meta}>Edit private indicators in Supernotify → Recipients. Each profile inherits the system priority and arrival settings. Disabling a recipient here blocks their indicators until re-enabled.</div>
+      {!Object.keys(data.groups).length && <div style={card}>No managed profiles.</div>}
+      {Object.entries(data.groups).map(([key,g])=><div key={key} style={card}>
+        <div style={{flex:1,minWidth:0}}>
+          <strong>{g.label}</strong>
+          <div style={meta}>{g.targets.join(', ')} · {g.color?<><span style={{display:'inline-block',width:12,height:12,borderRadius:12,background:'rgb('+g.color.join(',')+')'}}/> Recipient color</>:'Inherited color'}</div>
+          <div style={meta}>{Object.values(data.levels).join(' · ')}</div>
+          <div style={meta}>Pending overrides · {[g.motion,g.period&&g.period+' ms',g.sound,g.volume!=null?g.volume+'%':null,g.frequency&&('Every '+g.frequency+' cycle(s)')].filter(Boolean).join(' · ')||'None'}</div>
+        </div>
+        <Pill disabled={pending} onClick={()=>send(g.disabled?'enable':'disable',key)}>{g.disabled?'Enable':'Disable'}</Pill>
+      </div>)}
+    </>}
+  </div>;
+}
+
 function NotificationSettings({devices}) {
   const [cfg, setCfg] = useState(null);
   const [note, setNote] = useState('');
@@ -11029,6 +11087,7 @@ function NotificationSettings({devices}) {
   const dots = devices.filter(d=>d.approved).sort((a,b)=>(a.label||a.device_id).localeCompare(b.label||b.device_id));
   const dot = dots.find(d=>d.device_id===target);
   const [replacement,setReplacement] = useState(null);
+  const [view,setView]=useState('system');
   const testUrl='/api/notifications/test';
   useEffect(()=>{
     if (!running) return;
@@ -11242,6 +11301,11 @@ function NotificationSettings({devices}) {
       .em-notify-action:disabled{opacity:.45;cursor:default}
       @keyframes emRingRotate{to{transform:rotate(360deg)}} @keyframes emRingPulse{0%,100%{opacity:.15}50%{opacity:1}}
       @media(prefers-reduced-motion:reduce){.em-ring-example{animation:none!important}}`}</style>
+    <div style={row}>
+      {[['system','Notifications'],['managed','Managed profiles'],['active','Active notifications']].map(([key,text])=>
+        <Pill key={key} accent={view===key} disabled={locked||!!edit} onClick={()=>setView(key)}>{text}</Pill>)}
+    </div>
+    {view!=='system'?<NotificationActivity view={view}/>:<>
     <Toggle label="Enable notifications" sub="Show notification rings on all compatible Echos. Turning this off keeps pending messages."
       disabled={locked || !!edit} value={cfg.enabled} onChange={enabled=>save({enabled})}/>
     <Toggle label="Audible notifications" sub="Play arrival and repeating pending sounds. Previews always use the configured sounds and volumes."
@@ -11402,6 +11466,7 @@ function NotificationSettings({devices}) {
       </div>}
     </>}
     <div role="status" style={{color:'var(--muted)'}}>{busy?'Saving…':note}</div>
+    </>}
   </div>;
 }
 

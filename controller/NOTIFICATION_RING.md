@@ -215,7 +215,7 @@ does not delete any messages in the Supernotify inbox.
 ## Supernotify priorities and private colors
 
 Open **Supernotify → Recipients → Edit → EchoMuse** on a person. Select the
-controller, choose **All Dots** or individual Dots, and pick a color. Set
+controller, choose **All Dots** or individual Dots, and optionally pick a color. Set
 the controller to **Disabled** to opt out. Anyone near the selected devices
 can see that color.
 
@@ -235,3 +235,18 @@ shares the existing Critical profile. Minimum starts at 30% brightness.
 Steady red stays reserved for mute. The inbox controls when a private
 indicator clears. Household Medium remains independent. See the
 [private indicator contract](NOTIFICATION_HANDOFF.md#private-indicators-from-supernotify).
+
+## Managing active indicators
+
+In Settings → Notifications, open **Managed profiles** to review Supernotify
+recipients, target Dots, inherited priorities and pending overrides. Disable
+a recipient to stop displaying their indicators until you re-enable them.
+Configure pending motion, ring cycle, sound, volume and sound frequency in
+Supernotify. Flash cycles are limited to 800–1800 ms. The system priority
+can override recipient color. Arrival keeps the system sound and motion.
+
+**Active notifications** lists each private copy separately, including ones
+waiting behind higher priorities. Clear hides that copy on its target Dots.
+Another pending copy can keep the same ring visible. Use Supernotify to
+acknowledge, snooze or dismiss the message. Clearing a household switch
+turns it off until the owning automation requests it again.

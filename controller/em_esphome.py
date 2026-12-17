@@ -170,11 +170,11 @@ TTS_WAIT_TIMEOUT = em_turnclock.tts_wait_seconds(
 # Required: HA's ESPHome integration silently ignores devices with zero
 # entities (confirmed empirically, see session handoff finding #2).
 import em_notification
+import em_managed
 
 RING_KEY = 7
 STYLE_KEY = 8
-PRIVATE_SERVICE_KEY = 10
-PRIORITY_SERVICE_KEY = 11
+MANAGED_ACTIONS = {12: "profiles", 13: "active"}
 MEDIA_PLAYER_KEY = 1
 # Entity keys are per-device and must be stable across reconnects — HA keys
 # its entity registry on them, so renumbering renames everyone's entities.
@@ -2484,17 +2484,22 @@ class ControllerProtocol(SatelliteServerProtocol):
                 yield api_pb2.ListEntitiesSwitchResponse(
                     key=code, object_id="notification_" + slug,
                     name="Notification " + name, icon="mdi:bell-outline")
-            for key, prefix in ((PRIVATE_SERVICE_KEY, "private_rings_"), (PRIORITY_SERVICE_KEY, "private_priorities_")):
+            for key, action in MANAGED_ACTIONS.items():
                 yield api_pb2.ListEntitiesServicesResponse(
-                    key=key, name=prefix + self.fleet.mac.replace(":", "").lower(),
-                    args=[api_pb2.ListEntitiesServicesArgument(name="indicators", type=api_pb2.SERVICE_ARG_TYPE_STRING)])
+                    key=key, name="managed_" + action + "_" + self.fleet.mac.replace(":", "").lower(),
+                    args=[api_pb2.ListEntitiesServicesArgument(name="packet", type=api_pb2.SERVICE_ARG_TYPE_STRING)])
             yield api_pb2.ListEntitiesDoneResponse()
-        elif isinstance(msg, api_pb2.ExecuteServiceRequest) and msg.key in (PRIVATE_SERVICE_KEY, PRIORITY_SERVICE_KEY):
+        elif isinstance(msg, api_pb2.ExecuteServiceRequest) and msg.key in MANAGED_ACTIONS:
             if len(msg.args) == 1:
                 try:
-                    self.fleet.set_private(em_notification.private_snapshot(msg.args[0].string_))
-                except (ValueError, RecursionError):
-                    log.warning("Rejected invalid private indicator request")
+                    self.fleet.managed.receive(self.fleet.mac.replace(":", "").lower(),
+                                               MANAGED_ACTIONS[msg.key], msg.args[0].string_)
+                    self.fleet.refresh_managed()
+                    log.info("Supernotify %s accepted (%d groups, %d active)",
+                             MANAGED_ACTIONS[msg.key], len(self.fleet.managed.groups),
+                             len(self.fleet.managed.requests))
+                except (ValueError, TypeError, RecursionError, OSError):
+                    log.warning("Rejected invalid managed notification request")
             yield _HANDLED
         elif isinstance(msg, api_pb2.SubscribeStatesRequest):
             yield api_pb2.SwitchStateResponse(key=RING_KEY, state=self.fleet.enabled)
@@ -2530,8 +2535,61 @@ class ControllerEndpoint:
         self.enabled = False
         self.active = em_notification.ActiveNotifications(Path("data/notification-active.json"))
         self.winner = self.timer = None
+        self.managed = em_managed.Managed()
         self.private = {}
         self.private_timer = None
+
+    def refresh_managed(self):
+        self.set_private(self.managed.snapshot(em_notification.preferences))
+
+    def indicators(self, command=None):
+        prefs = em_notification.preferences
+        managed = self.managed
+        if command:
+            action, key = command["action"], command["key"]
+            if action == "switch" and key in self.active.requests:
+                self.activate(key, False)
+                if self.client:
+                    self.client._send_many(list(self.switch_states()))
+            elif action == "manual" and key == "controller":
+                self.set_enabled(False)
+                if self.client:
+                    self.client._send_many([api_pb2.SwitchStateResponse(key=RING_KEY, state=False)])
+            elif action == "dot" and key in _servers:
+                server = _servers[key]
+                server.ring.configure(False)
+                satellite = server.get_satellite()
+                if satellite:
+                    satellite._send_one(api_pb2.SwitchStateResponse(key=RING_KEY, state=False))
+            else:
+                managed.control(action, key)
+                self.refresh_managed()
+        names = {v.mac_address.replace(":", "").lower(): v.label for v in _servers.values()}
+        groups = {k: dict(v, disabled=k in managed.disabled,
+                          targets=["All Dots" if d == "*" else names.get(d, d) for d in v["dots"]])
+                  for k, v in managed.groups.items()}
+        active = []
+
+        def add(action, key, style, owner, targets, until=0, label=""):
+            active.append(dict(action=action, key=key, name=label + prefs.label(style),
+                               priority=prefs.data["phases"][style]["priority"], owner=owner,
+                               targets=targets, expires=until))
+        for key, deadline in self.active.requests.items():
+            add("switch", key, key, "Controller switch", ["All Dots"], deadline)
+        if self.enabled:
+            add("manual", "controller", prefs.data["style"], "Controller ring", ["All Dots"])
+        for key, server in _servers.items():
+            if server.ring.enabled:
+                add("dot", key, prefs.data["style"], "Dot ring", [server.label])
+        for key, group, level in managed.visible():
+            style = em_notification.SN_STYLES[level]
+            if style in prefs.available():
+                add("clear", key, style, "Supernotify", groups[group]["targets"],
+                    managed.until, groups[group]["label"] + " · ")
+        return dict(groups=groups, paired=managed.paired, renewed=managed.until,
+                    levels={level: prefs.label(style) for level, style in em_notification.SN_STYLES.items()
+                            if style in prefs.available()},
+                    active=sorted(active, key=lambda row: -row["priority"]))
 
     def set_private(self, snapshot):
         # Leased snapshots expire if HA goes away. No inbox data is persisted.
@@ -2539,9 +2597,11 @@ class ControllerEndpoint:
             self.private_timer.cancel()
             self.private_timer = None
         if snapshot:
-            self.private_timer = asyncio.get_running_loop().call_later(120, self.set_private, {})
+            self.private_timer = asyncio.get_running_loop().call_later(
+                max(0, self.managed.until - time.time()), self.set_private, {})
         self.private = snapshot
         for server in _servers.values():
+            server.ring.groups = self.managed.groups
             server.ring.set_private(snapshot)
 
     def switches(self):
@@ -2601,6 +2661,7 @@ class ControllerEndpoint:
         old = prefs.options()
         previous = prefs.data["style"]
         prefs.save(data)
+        self.refresh_managed()
         self.reconcile()
         options_changed = old != prefs.options()
         for server in _servers.values():
@@ -2777,6 +2838,7 @@ async def _register_device_server(device_id: str, label: str | None) -> DeviceES
     if caps:
         server.set_capabilities(caps)
     _servers[device_id] = server
+    server.ring.groups = _controller.managed.groups
     server.ring.set_private(_controller.private)
     if _controller.winner is not None:
         server.ring.set_broadcast(True, announce=False, style=_controller.winner)
@@ -3164,6 +3226,7 @@ async def device_connected(
     if server._server is not None:
         log.debug(f"[esphome.{device_id[-8:]}] device_connected: port {server.port} already listening")
         return
+    server.ring.groups = _controller.managed.groups
     server.ring.set_private(_controller.private)
     server.ring.set_broadcast(_controller.winner is not None, announce=False, style=_controller.winner)
     await server.start(host)

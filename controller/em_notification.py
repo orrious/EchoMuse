@@ -220,36 +220,6 @@ def pulse_pcm(period_ms, level):
     return np.rint(3600 * level / 100 * envelope * wave).astype("<i2").tobytes()
 
 
-def private_snapshot(payload):
-    """Validate scoped priority/color pairs. Older senders supply just RGB."""
-    import re
-
-    if len(payload) > 8192:
-        raise ValueError("Oversized indicator set")
-    rows = json.loads(payload)
-    if not isinstance(rows, dict):
-        raise ValueError("Invalid destinations")
-    result = {}
-    for target, palette in rows.items():
-        if target != "*" and not re.fullmatch(r"[a-f0-9]{12}", target):
-            raise ValueError("Invalid destination")
-        if not isinstance(palette, list) or not 1 <= len(palette) <= 64:
-            raise ValueError("Invalid palette")
-        result[target] = []
-        for row in palette:
-            if isinstance(row, dict):
-                if set(row) != {"priority", "color"} or not isinstance(row["priority"], str) or row["priority"] not in SN_STYLES:
-                    raise ValueError("Invalid Supernotify priority")
-                level, rgb = row["priority"], row["color"]
-            else:
-                level, rgb = None, row
-            if (not isinstance(rgb, list) or len(rgb) != 3 or not any(rgb)
-                    or any(type(n) is not int or not 0 <= n <= 255 for n in rgb)):
-                raise ValueError("Invalid indicator color")
-            result[target].append((level, tuple(rgb)))
-    return result
-
-
 def pending_timing(pattern, period, profile):
     """Return visual cycle and audio interval in seconds, using whole cycles."""
     cycle_ms = 4000 if pattern == "solid" else period * (12 if pattern in ("spin", "rotate") else 1)
@@ -267,6 +237,7 @@ class Ring:
         self.delay = 1
         self.broadcast = False
         self.broadcast_style = None
+        self.groups = {}
         self.private_colors = ()
         self.private_start = 0
         self.private_arrival = None
@@ -303,7 +274,7 @@ class Ring:
         if not self.private_colors or self.test_config:
             return None
         def rank(item):
-            return data["phases"][SN_STYLES[item[0] or "medium"]]["priority"]
+            return data["phases"][SN_STYLES[item[0]]]["priority"]
         highest = max(map(rank, self.private_colors))
         palette = [item for item in self.private_colors if rank(item) == highest]
         if self.enabled or self.broadcast:
@@ -424,12 +395,18 @@ class Ring:
         style = self.broadcast_style or data["style"]
         choice = self.private_choice(now, data, style)
         if choice:
-            level, color = choice
-            style = SN_STYLES[level or "medium"]
+            level, color, group_id = choice
+            style = SN_STYLES[level]
             arrival = choice == self.private_arrival and now < self.private_until
         else:
             arrival = now < self.arrival_until
         profile = data["phases"][style]
+        group = self.groups[group_id] if choice else {}
+        if group:
+            profile = dict(profile)
+            for field, target in (("sound", "pendingSound"), ("frequency", "soundMultiplier"), ("volume", "level")):
+                if field in group:
+                    profile[target] = group[field]
         phase = "arrival" if arrival else "pending"
         ring = profile[phase] or style
         direct = profile.get(phase + "Ring")
@@ -437,14 +414,31 @@ class Ring:
             pattern, colors, period = direct["pattern"], direct["colors"], direct["periodMs"]
         else:
             pattern, colors, period = (self.test_config or preferences).animation(ring)
-        if choice and not profile["overrideRecipientColor"]:
+        if group and not arrival and ("motion" in group or "period" in group):
+            motion = group.get("motion", pattern)
+            if motion != pattern:
+                colors = [max(colors, key=max)]
+                if motion == "spin":
+                    colors.append([v // 4 for v in colors[0]])
+                elif motion == "rotate":
+                    colors.extend([[0, 0, 0]] * 11)
+                period = {"flash": 1000, "spin": 250, "rotate": 250}.get(motion, 4000)
+            pattern = motion
+            period = group.get("period", period)
+            if pattern == "flash":
+                period = min(1800, max(800, period))
+            elif pattern == "solid":
+                period = 0
+            elif "period" in group and pattern in ("spin", "rotate"):
+                period = max(50, round(period / 12))
+        if choice and color and not profile["overrideRecipientColor"]:
             # Preserve dark pixels and relative trail intensity for moving rings.
             peak = max(map(max, colors)) or 1
             colors = [[round(channel * max(pixel) / peak) for channel in color] for pixel in colors]
-            if Preferences.steady_red({"pattern": pattern, "colors": colors}):
-                pattern, period = "pulse", 4000
+        if choice and Preferences.steady_red({"pattern": pattern, "colors": colors}):
+            pattern, period = "pulse", 4000
         if choice:
-            ring = "private " + (level or "legacy")
+            ring = "private " + level
         brightness = profile.get(phase + "Brightness", profile["brightness"])
         if brightness != 100:
             colors = [[round(c * brightness / 100) for c in rgb] for rgb in colors]
@@ -486,7 +480,7 @@ class Ring:
             if now >= self.next_cue:
                 self.next_cue += (1 + int((now - self.next_cue) / interval)) * interval
                 late = now - (self.next_cue - interval)
-                if (not choice or level) and (not synced or late < cycle / 2):
+                if not synced or late < cycle / 2:
                     await self.play_chime(device, profile["pendingSound"], profile["level"],
                                           period if synced else 0, late)
             self.delay = min(self.delay, self.next_cue - now)

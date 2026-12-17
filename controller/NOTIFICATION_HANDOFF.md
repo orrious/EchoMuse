@@ -101,30 +101,34 @@ are pending before testing the first acknowledgment.
 
 ## Private indicators from Supernotify
 
-Supernotify 2.22.0-beta.9 sends each private inbox priority to one editable
-EchoMuse notification. Critical reuses the original Critical profile. High,
-Medium, Low and Minimum have dedicated profiles. The stable keys in
-`SN_STYLES` keep bindings intact when a user renames a notification.
-Household messages still use the separate Medium switch.
+Supernotify 2.22.0-beta.10 pairs with one controller using a separate
+random 32-byte secret encoded as 64 hex characters. Store identical values
+in EchoMuse data/supernotify.key and HA /config/.storage/echomuse-MAC.key.
+Use the controller MAC in lowercase without separators. Restrict both files
+to the service account and keep them out of Git. Restart the controller and
+reload Supernotify after pairing. The live installation is already paired.
 
-Open **Settings → Notifications → Edit**. **Override recipient color** is
-off by default on all five. When enabled, the selected notification's
-Arrival and Pending palettes replace the private color for that priority.
-Motion, timing, brightness, sounds and volume come from the profile either
-way. The numeric display priority only controls local arbitration. The inbox
-controls lifetime. Identical color and level requests share one indicator.
+Only two ESPHome actions handle managed requests. Both take a signed packet
+bound to the controller MAC, operation and timestamp. Keep clocks synchronized.
+The signature authenticates the sender. Protect the network separately for
+confidentiality. Recipient labels and target devices are in the catalog.
 
-The ESPHome action `private_priorities_<controller MAC>` accepts a JSON
-string in `indicators`. For example, `{"*":[{"priority":"low","color":[0,17,255]}]}`
-addresses every compatible Dot. A 12-digit lowercase MAC targets one Dot.
-No names, message IDs or text are sent. Supernotify sends the complete set
-on inbox changes, service registration and every 40 seconds. Leases expire
-after 120 seconds. Equal ranks rotate every four seconds. Lower ranks resume
-without a new arrival. The older `private_rings_<controller MAC>` action
-remains available for color-only senders. The new sender chooses only one
-action per controller.
+- managed_profiles_MAC replaces the paired owner's complete catalog on setup,
+  reconnect or recipient edits. Each recipient has one stable group ID and
+  five child references of the form group/priority. The controller resolves
+  the editable priority settings at display time. A removed group loses all
+  activations. Only approved override fields pass validation.
+- managed_active_MAC replaces the active set on inbox changes and every
+  40 seconds. Each opaque ID derives from recipient, notification ID and
+  revision. Its value must reference an existing profile. Message bodies,
+  titles and raw notification IDs stay in HA. If updates cease, managed
+  indicators expire in 120 seconds. A restart begins with no managed
+  activations until the next sync. Equal priority indicators rotate every
+  four seconds and lower priorities resume without a new arrival.
 
-Use Low or Minimum for silent testing with factory settings. Critical can
-play a repeating alarm. Check current edits and audible settings before
-testing. The controller logs show commands sent to Dots and cannot confirm
-physical LED color.
+The controller exposes GET and POST /api/notifications/active to admins.
+Clear suppresses a managed ID through renewals and restarts until absent
+from a signed active set. Disable persists per recipient. Neither action
+changes the Supernotify inbox. Manual Dot rings, the controller ring and
+system profile switches have separate off controls on the same page.
+Household Medium remains controlled by the HA automation.

@@ -28,12 +28,15 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_private_indicators(self):
         self.server.mac_address = "02:EC:00:00:00:01"
-        snapshot = notification.private_snapshot('{"*":[[0,255,255]],"02ec00000001":[[80,0,255]]}')
+        self.ring.groups = {"a": {}, "b": {}}
+        first = ("medium", (0,255,255), "a")
+        second = ("medium", (80,0,255), "b")
+        snapshot = {"*":[first], "02ec00000001":[second]}
         self.ring.set_private(snapshot)
         start = self.ring.private_start
         data = self.prefs.data
-        self.assertEqual(self.ring.private_choice(start, data, notification.INFO), (None,(0,255,255)))
-        self.assertEqual(self.ring.private_choice(start+4, data, notification.INFO), (None,(80,0,255)))
+        self.assertEqual(self.ring.private_choice(start, data, notification.INFO), first)
+        self.assertEqual(self.ring.private_choice(start+4, data, notification.INFO), second)
         self.ring.set_broadcast(True, style=notification.INFO, announce=False)
         self.assertIsNone(self.ring.private_choice(start+8, data, notification.INFO))
         self.ring.set_broadcast(True, style=notification.CRITICAL, announce=False)
@@ -44,9 +47,6 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.ring.set_private({"02ec00000002":[(0,255,255)]})
         await asyncio.wait_for(self.ring.task, 2)
         self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "off")
-        for invalid in ('{"*":[[0,0,0]]}', '{"*":[[256,0,0]]}', '{"unknown":[[1,2,3]]}', '[]'):
-            with self.assertRaises(ValueError):
-                notification.private_snapshot(invalid)
 
     async def test_supernotify_priority_colors_and_fallback(self):
         self.server.mac_address = "02:EC:00:00:00:01"
@@ -57,12 +57,10 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         data["audible"] = True
         levels = notification.SN_STYLES
         self.assertEqual([self.prefs.label(k).lower() for k in levels.values()], list(levels))
+        self.ring.groups = {"recipient": {}}
+
         def snapshot(*priorities):
-            return notification.private_snapshot(json.dumps({
-                "*": [{"priority": level, "color": [0, 17, 255]} for level in priorities]
-            }))
-        with self.assertRaises(ValueError):
-            snapshot("unknown")
+            return {"*": [(level, (0, 17, 255), "recipient") for level in priorities]}
         play = AsyncMock()
         with patch.object(notification, "play_pcm", play), patch.object(self.ring, "kick"):
             self.ring.set_private(snapshot("low", "high"))

@@ -29,6 +29,8 @@ log = logging.getLogger("echomuse.api")
 def register(app: web.Application) -> None:
     app.router.add_post("/api/notifications/test", _test_notification)
     app.router.add_get("/api/notifications/preview", _preview_chime)
+    app.router.add_get("/api/notifications/active", _indicators)
+    app.router.add_post("/api/notifications/active", _indicators)
     app.router.add_get("/api/notifications", _notifications)
     app.router.add_post("/api/notifications", _notifications)
     app.router.add_get("/api/global/config",   _get_global_config)
@@ -131,6 +133,16 @@ async def _post_global_config(request: web.Request) -> web.Response:
             await em_ble_proxy.reconcile(row["device_id"])
 
     return em_http.ok({"config": config, "pushed_to": pushed})
+
+
+@auth.require_admin
+async def _indicators(request):
+    import em_esphome
+    try:
+        command = await em_http.json_body(request) if request.method == "POST" else None
+        return em_http.ok(em_esphome._controller.indicators(command))
+    except (KeyError, TypeError, ValueError):
+        return em_http.error("invalid_indicator", "This indicator is no longer available.", 400)
 
 
 @auth.require_admin
