@@ -11003,75 +11003,6 @@ function DeployAllModal({ release, devices, deployState, onStarted, onDismiss, o
 // ─── SettingsPanel ─────────────────────────────────────────────────────────────
 // Gear icon → modal with two tabs: Fleet Config and Account.
 
-function DotNotificationTest({devices,cfg,edit,busy,stopBrowser}) {
-  const [target,setTarget] = useState('');
-  const [pattern,setPattern] = useState('');
-  const [sound,setSound] = useState(false);
-  const [running,setRunning] = useState(null);
-  const [sending,setSending] = useState(false);
-  const [message,setMessage] = useState('');
-  const [seconds,setSeconds] = useState(0);
-  const dots = devices.filter(d=>d.approved && d.connected)
-    .sort((a,b)=>(a.label||a.device_id).localeCompare(b.label||b.device_id));
-  const names = [...Object.keys(cfg.presets),...Object.keys(cfg.custom)];
-  const selected = names.includes(pattern) ? pattern : cfg.style;
-  const dot = dots.find(d=>d.device_id===target);
-  const disabled = sending || !!running || busy;
-  const field = {padding:9,width:'100%',minWidth:0,color:'var(--text)',background:'var(--surface)',border:'1px solid var(--border-hard)',borderRadius:8};
-  const url = '/api/notifications/test';
-  useEffect(()=>{
-    if (!running) return;
-    const timer=setInterval(()=>{
-      const left=Math.max(0,Math.ceil((running.end-Date.now())/1000));
-      setSeconds(left);
-      if (!left) {setRunning(null);setMessage('Test finished.');}
-    },250);
-    return ()=>clearInterval(timer);
-  },[running]);
-  async function test() {
-    setSending(true); setMessage('');
-    try {
-      if (running) {
-        await API.post(url,{device_id:running.device,stop:running.token});
-        setRunning(null); setMessage('Test stopped.');
-        return;
-      }
-      stopBrowser();
-      const body={device_id:target,style:selected,audible:sound};
-      if (edit) {
-        const {name,sound:cue,profile,...spec}=edit;
-        let key='Test style';
-        while(names.some(n=>n.toLowerCase()===key.toLowerCase())) key+='X';
-        body.style=key;
-        body.draft={custom:{...cfg.custom,[key]:spec},sounds:{...cfg.sounds,[key]:cue},phases:{...cfg.phases,[key]:profile}};
-      }
-      const result=await API.post(url,body);
-      setSeconds(result.duration);
-      setRunning({device:target,name:dot.label||target,token:result.token,end:Date.now()+1000*result.duration});
-    } catch(e) {setMessage(e.error||e.message||'Could not test this device.');}
-    finally {setSending(false);}
-  }
-  return <section style={{padding:16,background:'var(--card)',borderRadius:14,display:'grid',gap:12}}>
-    <SectionLabel>Test on one Dot</SectionLabel>
-    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(200px,1fr))',gap:12}}>
-      <label>Device<select style={field} disabled={disabled} value={dot?target:''} onChange={e=>{setTarget(e.target.value);setMessage('');}}>
-        <option value="">{dots.length?'Select a Dot':'No connected Dots'}</option>
-        {dots.map(d=><option key={d.device_id} value={d.device_id}>{d.label||d.device_id}{d.label?' · '+d.device_id.slice(-4):''}</option>)}
-      </select></label>
-      <label>Test pattern<select style={field} value={edit?'':selected} disabled={disabled||!!edit} onChange={e=>setPattern(e.target.value)}>
-        {edit?<option value="">Current draft</option>:names.map(n=><option key={n}>{n}</option>)}
-      </select></label>
-    </div>
-    <Toggle label="Include sound" sub="Plays only on the selected Dot, even when household audio is off." value={sound} disabled={disabled} onChange={setSound}/>
-    <div style={{display:'flex',alignItems:'center',gap:12,flexWrap:'wrap'}}>
-      <Pill accent={!running} danger={!!running} disabled={sending||(!running&&(!dot||busy))} onClick={test}>
-        {running?'Stop test':'Test on device'}
-      </Pill>
-      <span role="status" style={{fontSize:13,color:'var(--muted)'}}>{running?running.name+' · '+seconds+'s remaining':message||'Arrival and pending · 15 seconds · No inbox entry'}</span>
-    </div>
-  </section>;
-}
-
 function NotificationSettings({devices}) {
   const [cfg, setCfg] = useState(null);
   const [note, setNote] = useState('');
@@ -11091,6 +11022,23 @@ function NotificationSettings({devices}) {
   const url = '/api/notifications';
   const fail = e => setNote(e.error || e.message || 'Unable to save settings.');
   useEffect(() => { API.get(url).then(setCfg).catch(fail); }, []);
+  const [target,setTarget] = useState('');
+  const [includeSound,setIncludeSound] = useState(false);
+  const [running,setRunning] = useState(null);
+  const [sending,setSending] = useState(false);
+  const [seconds,setSeconds] = useState(0);
+  const dots = devices.filter(d=>d.approved).sort((a,b)=>(a.label||a.device_id).localeCompare(b.label||b.device_id));
+  const dot = dots.find(d=>d.device_id===target);
+  const testUrl='/api/notifications/test';
+  useEffect(()=>{
+    if (!running) return;
+    const timer=setInterval(()=>{
+      const left=Math.max(0,Math.ceil((running.end-Date.now())/1000));
+      setSeconds(left);
+      if (!left) {stopPreview();setPreviewRing(null);setRunning(null);}
+    },200);
+    return ()=>clearInterval(timer);
+  },[running]);
   if (!cfg) return <div role="status">{note || 'Loading notification styles…'}</div>;
   const sound = edit ? edit.sound : cfg.sounds[cfg.style];
   const profile = edit ? edit.profile : cfg.phases[cfg.style];
@@ -11100,50 +11048,98 @@ function NotificationSettings({devices}) {
     if (edit) setEdit({...edit,profile:next});
     else save({phases:{...cfg.phases,[cfg.style]:next}});
   }
-  async function previewSound(sound,level,pending) {
-    stopPreview();
-    setPreviewRing(null);
+  const locked = busy || sending || !!running;
+  const unavailable = !!target && !dot?.connected;
+  async function runPreview(phase='both') {
+    setNote(''); setSending(true);
     try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const current = {ctx};
-      preview.current = current;
-      await ctx.resume();
-      if (preview.current !== current) return;
-      const notes = cfg.chimes[sound];
-      const start = ctx.currentTime + .05;
-      const target = cfg.presets[profile.pending] || cfg.custom[profile.pending] || spec;
-      const ring = Array.isArray(target) ? {pattern:target[0],colors:target[1],periodMs:target[2]} : target;
-      if (pending && sound==='Gentle pulse' && ring.pattern==='pulse') {
-        const cycle = Math.min(10000,Math.max(400,ring.periodMs))/1000;
-        for (let i=0;i<2;i++) {
-          const tone=ctx.createOscillator(), gain=ctx.createGain(), t=start+(i+.25)*cycle;
-          tone.frequency.value=notes[0];
-          const curve=Float32Array.from({length:257},(_,j)=>.11*level/100*Math.sin(Math.PI*j/256)**2);
-          gain.gain.setValueCurveAtTime(curve,t,cycle/2);
-          tone.connect(gain).connect(ctx.destination);
-          tone.start(t); tone.stop(t+cycle/2);
-        }
-        const draw=()=>{
-          if (preview.current!==current) return;
-          const phase=Math.max(0,ctx.currentTime-start)/cycle;
-          if (phase>=2) { stopPreview(); setPreviewRing(null); return; }
-          setPreviewRing({colors:ring.colors,opacity:.15+.85*Math.sin(Math.PI*phase)**2});
-          current.frame=requestAnimationFrame(draw);
-        };
-        draw();
+      if (running) {
+        if (running.device) await API.post(testUrl,{device_id:running.device,stop:running.token});
+        stopPreview(); setPreviewRing(null); setRunning(null);
         return;
       }
-      const blob=await API.blob('/api/notifications/preview?name='+encodeURIComponent(sound));
+      if (target) {
+        const body={device_id:target,style:cfg.style,audible:includeSound,phase};
+        if (edit) {
+          const {name,sound:cue,profile:phases,...style}=edit;
+          let key='Test style';
+          const names=[...Object.keys(cfg.presets),...Object.keys(cfg.custom)];
+          while(names.some(n=>n.toLowerCase()===key.toLowerCase())) key+='X';
+          body.style=key;
+          body.draft={custom:{...cfg.custom,[key]:style},sounds:{...cfg.sounds,[key]:cue},phases:{...cfg.phases,[key]:phases}};
+        }
+        const result=await API.post(testUrl,body);
+        setSeconds(Math.ceil(result.duration));
+        setRunning({device:target,token:result.token,end:Date.now()+1000*result.duration});
+        return;
+      }
+      const ctx=new (window.AudioContext||window.webkitAudioContext)();
+      const current={ctx};
+      preview.current=current;
+      await ctx.resume();
+      const segments=[];
+      for (const part of ['arrival','pending']) {
+        if (phase!=='both' && part!==phase) continue;
+        const pending=part==='pending';
+        const choice=cfg.presets[profile[part]]||cfg.custom[profile[part]]||spec;
+        const ring=Array.isArray(choice)?{pattern:choice[0],colors:choice[1],periodMs:choice[2]}:choice;
+        const cue=pending?profile.pendingSound:sound;
+        const sync=pending && ring.pattern==='pulse' && cue==='Gentle pulse';
+        let buffer=null;
+        if (!sync && cue!=='Silent') {
+          const blob=await API.blob('/api/notifications/preview?name='+encodeURIComponent(cue));
+          if (preview.current!==current) return;
+          buffer=await ctx.decodeAudioData(await blob.arrayBuffer());
+        }
+        segments.push({pending,ring,cue,sync,buffer,offset:pending&&phase==='both'?1.5:0});
+      }
       if (preview.current!==current) return;
-      const buffer=await ctx.decodeAudioData(await blob.arrayBuffer());
-      if (preview.current!==current) return;
-      const source=ctx.createBufferSource(), gain=ctx.createGain();
-      source.buffer=buffer;
-      gain.gain.value=level/100;
-      source.connect(gain).connect(ctx.destination);
-      source.onended=()=>{if(preview.current===current) stopPreview();};
-      source.start();
-    } catch(e) { if (preview.current) stopPreview(); fail(e); }
+      const duration=phase==='arrival'?Math.max(1.5,segments[0].buffer?.duration||0):15;
+      const start=ctx.currentTime+.03;
+      for (const {pending,ring,cue,sync,buffer,offset} of segments) {
+        const cycle=ring.pattern==='pulse'?Math.max(.4,Math.min(10,ring.periodMs/1000)):4;
+        const volume=pending?profile.level/100:1;
+        const interval=sync?cycle:cycle*Math.ceil(1.5/cycle);
+        const first=pending?(sync?cycle/4:ring.pattern==='flash'?4:cycle/2-.125):0;
+        for(let t=offset+first;t<duration;t+=interval) {
+          const gain=ctx.createGain();
+          if (sync) {
+            const tone=ctx.createOscillator();
+            tone.frequency.value=cfg.chimes[cue][0];
+            const curve=Float32Array.from({length:257},(_,j)=>.11*volume*Math.sin(Math.PI*j/256)**2);
+            gain.gain.setValueCurveAtTime(curve,start+t,cycle/2);
+            tone.connect(gain).connect(ctx.destination);
+            tone.start(start+t);tone.stop(start+t+cycle/2);
+          } else if(buffer) {
+            const source=ctx.createBufferSource();
+            source.buffer=buffer;gain.gain.value=volume;
+            source.connect(gain).connect(ctx.destination);source.start(start+t);
+          }
+          if (!pending) break;
+        }
+      }
+      setSeconds(Math.ceil(duration));
+      setRunning({end:Date.now()+duration*1000+30});
+      const draw=()=>{
+        if(preview.current!==current)return;
+        const elapsed=Math.max(0,ctx.currentTime-start);
+        const {ring,offset}=segments.length===2&&elapsed>=1.5?segments[1]:segments[0];
+        const {pattern,colors,periodMs}=ring;
+        const pos=(elapsed-offset)*1000/Math.max(50,periodMs||1000);
+        const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const step=reduced?0:Math.floor(pos)%12;
+        const pixels=Array.from({length:12},(_,i)=>{
+          const n=(i-step+12)%12;
+          if(pattern==='spin')return n===0?colors[0]:n===11?(colors[1]||colors[0]):[52,57,68];
+          return colors[(pattern==='rotate'?n:i)%colors.length];
+        });
+        const fade=!reduced && (pattern==='pulse'||pattern==='flash');
+        setPreviewRing({colors:pixels,opacity:fade ? .15+.85*Math.sin(Math.PI*pos)**2:1});
+        current.frame=requestAnimationFrame(draw);
+      };
+      draw();
+    } catch(e) {stopPreview();setPreviewRing(null);fail(e);}
+    finally {setSending(false);}
   }
   const selected = cfg.presets[cfg.style];
   const spec = edit || (Array.isArray(selected)
@@ -11184,9 +11180,9 @@ function NotificationSettings({devices}) {
     <style>{`@keyframes emRingRotate{to{transform:rotate(360deg)}} @keyframes emRingPulse{0%,100%{opacity:.15}50%{opacity:1}}
       @media(prefers-reduced-motion:reduce){.em-ring-example{animation:none!important}}`}</style>
     <Toggle label="Enable notifications" sub="Show notification rings on all compatible Echos. Turning this off keeps pending messages."
-      disabled={busy || !!edit} value={cfg.enabled} onChange={enabled=>save({enabled})}/>
-    <Toggle label="Audible notifications" sub="Play arrival and repeating pending sounds. Previews play only in this browser."
-      disabled={busy || !!edit} value={cfg.audible} onChange={audible=>save({audible})}/>
+      disabled={locked || !!edit} value={cfg.enabled} onChange={enabled=>save({enabled})}/>
+    <Toggle label="Audible notifications" sub="Play arrival and repeating pending sounds. Device previews use their own sound setting."
+      disabled={locked || !!edit} value={cfg.audible} onChange={audible=>save({audible})}/>
     <div style={{...row,background:'var(--card)',padding:18,borderRadius:16,gap:22}}>
       <div style={{background:'#171b22',borderRadius:'50%',padding:8}}>
         <svg className="em-ring-example" width="106" height="106" viewBox="0 0 100 100" aria-label="Ring preview"
@@ -11196,11 +11192,25 @@ function NotificationSettings({devices}) {
         </svg>
       </div>
       <div style={{flex:'1 1 220px',display:'grid',gap:10}}>
-        <SectionLabel>{edit?'Style preview':'Controller pattern'}</SectionLabel>
-        {!edit && <select aria-label="Controller pattern" style={field} disabled={busy} value={cfg.style}
-          onChange={e=>save({style:e.target.value})}>
-          {[...Object.keys(cfg.presets),...Object.keys(cfg.custom)].map(n=><option key={n}>{n}</option>)}
-        </select>}
+        <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(175px,1fr))',gap:12}}>
+          <label>Controller pattern
+            <select style={{...field,width:'100%',marginTop:6}} disabled={locked||!!edit} value={edit?'':cfg.style} onChange={e=>save({style:e.target.value})}>
+              {edit?<option value="">Current draft</option>:[...Object.keys(cfg.presets),...Object.keys(cfg.custom)].map(n=><option key={n}>{n}</option>)}
+            </select>
+          </label>
+          <label>Preview device
+            <select style={{...field,width:'100%',marginTop:6}} disabled={locked} value={target} onChange={e=>{setTarget(e.target.value);setIncludeSound(false);setNote('');}}>
+              <option value="">This browser</option>
+              {dots.map(d=><option key={d.device_id} value={d.device_id} disabled={!d.connected}>{d.label||d.device_id}{d.connected?'':' (offline)'}</option>)}
+            </select>
+          </label>
+        </div>
+        <div style={row}>
+          <Pill small accent={!running} danger={!!running} disabled={sending||(!running&&(busy||unavailable))} onClick={()=>runPreview()}>
+            {running?'Stop preview · '+seconds+'s':'Preview pattern'}
+          </Pill>
+          {target && <label><input type="checkbox" checked={includeSound} disabled={locked} onChange={e=>setIncludeSound(e.target.checked)}/> Include sound</label>}
+        </div>
         <div style={{color:'var(--muted)',fontSize:13}}>Home Assistant uses this pattern for controller broadcasts. Use Critical red flash for urgent alerts. Steady red is reserved for microphone mute.</div>
       </div>
     </div>
@@ -11212,30 +11222,29 @@ function NotificationSettings({devices}) {
         return <div key={phase} style={{display:'grid',gap:10,alignContent:'start',padding:16,background:'var(--card)',borderRadius:14}}>
           <SectionLabel>{title}</SectionLabel>
           <div style={{fontSize:13,color:'var(--muted)'}}>{pending?'Repeats until cleared':'Plays once for 1.5 seconds'}</div>
-          <label>Ring <select aria-label={title+' ring'} style={{...field,width:'100%'}} disabled={busy} value={profile[phase]}
+          <label>Ring <select aria-label={title+' ring'} style={{...field,width:'100%'}} disabled={locked} value={profile[phase]}
             onChange={e=>setPhase({[phase]:e.target.value})}>
             <option value="">Use this style</option>
             {[...Object.keys(cfg.presets),...Object.keys(cfg.custom)].map(n=><option key={n}>{n}</option>)}
           </select></label>
-          <label>Sound <select aria-label={title+' sound'} style={{...field,width:'100%'}} disabled={busy} value={cue}
+          <label>Sound <select aria-label={title+' sound'} style={{...field,width:'100%'}} disabled={locked} value={cue}
             onChange={e=>pending ? setPhase({pendingSound:e.target.value}) : edit ? setEdit({...edit,sound:e.target.value}) : save({sounds:{...cfg.sounds,[cfg.style]:e.target.value}})}>
             {Object.keys(cfg.chimes).map(n=><option key={n}>{n}</option>)}
           </select></label>
-          {pending && <label>Relative volume <select style={field} value={profile.level} disabled={busy || cue==='Silent'}
+          {pending && <label>Relative volume <select style={field} value={profile.level} disabled={locked || cue==='Silent'}
             onChange={e=>setPhase({level:Number(e.target.value)})}>
             {[5,10,25,50,100].map(n=><option key={n} value={n}>{n}%</option>)}
           </select></label>}
-          <Pill small disabled={cue==='Silent'} onClick={()=>{if(pending && previewRing){stopPreview();setPreviewRing(null);}else previewSound(cue,pending?profile.level:100,pending);}}>{pending && previewRing?"Stop preview":"Preview "+phase}</Pill>
+          <Pill small disabled={locked||unavailable} onClick={()=>runPreview(phase)}>Preview {phase}</Pill>
         </div>;
       })}
     </div>
-    <DotNotificationTest devices={devices} cfg={cfg} edit={edit} busy={busy} stopBrowser={()=>{stopPreview();setPreviewRing(null);}}/>
     {!edit ? <div style={row}>
-      <Pill accent disabled={busy} onClick={()=>{setEdit({...spec,name:'',sound,profile});setNote('');}}>Create style</Pill>
-      <label style={{cursor:'pointer',textDecoration:'underline'}}>Import JSON<input type="file" accept=".json,application/json" hidden disabled={busy}
+      <Pill accent disabled={locked} onClick={()=>{setEdit({...spec,name:'',sound,profile});setNote('');}}>Create style</Pill>
+      <label style={{cursor:'pointer',textDecoration:'underline'}}>Import JSON<input type="file" accept=".json,application/json" hidden disabled={locked}
         onChange={e=>{readFile(e.target.files[0]);e.target.value='';}}/></label>
       <a style={{color:'var(--text)'}} download={cfg.style+'.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({name:cfg.style,...spec,sound,profile},null,2))}>Export style</a>
-      {!Array.isArray(selected) && <Pill danger disabled={busy} onClick={()=>{
+      {!Array.isArray(selected) && <Pill danger disabled={locked} onClick={()=>{
         if (!window.confirm('Delete '+cfg.style+' and restore the yellow pulse?')) return;
         const custom={...cfg.custom}; delete custom[cfg.style]; save({custom,style:'Yellow slow pulse'});
       }}>Delete style</Pill>}
@@ -11256,9 +11265,9 @@ function NotificationSettings({devices}) {
         <Pill small disabled={edit.colors.length>=12} onClick={()=>setEdit({...edit,colors:[...edit.colors,[25,100,170]]})}>Add color</Pill>
         <Pill small disabled={edit.colors.length===1} onClick={()=>setEdit({...edit,colors:edit.colors.slice(0,-1)})}>Remove last</Pill>
       </>}</div>
-      <div style={row}><Pill accent disabled={busy || collision || !edit.name.trim()} onClick={()=>{
+      <div style={row}><Pill accent disabled={locked || collision || !edit.name.trim()} onClick={()=>{
         const {name,sound,profile,...style}=edit;save({style:name.trim(),phases:{...cfg.phases,[name.trim()]:profile},sounds:{...cfg.sounds,[name.trim()]:sound},custom:{...cfg.custom,[name.trim()]:style}});
-      }}>Save and select</Pill><Pill disabled={busy} onClick={()=>{setEdit(null);setNote('');}}>Cancel</Pill>
+      }}>Save and select</Pill><Pill disabled={locked} onClick={()=>{setEdit(null);setNote('');}}>Cancel</Pill>
       {collision && <span>Choose a new name.</span>}</div>
     </>}
     <div role="status" style={{color:'var(--muted)'}}>{busy?'Saving…':note}</div>

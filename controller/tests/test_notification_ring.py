@@ -187,6 +187,18 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.ring.start_test("Green pulse", False)
 
+    async def test_individual_preview_phases(self):
+        self.device.speaker_busy = 0
+        for phase, pattern, duration in [("arrival","solid",1.5), ("pending","pulse",15)]:
+            token = self.ring.start_test("Yellow slow pulse", False, phase=phase)
+            await asyncio.sleep(.02)
+            self.assertEqual(self.ring.test_duration, duration)
+            self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], pattern)
+            self.ring.stop_test(token)
+            await asyncio.wait_for(self.ring.task, 1)
+        with self.assertRaises(ValueError):
+            self.ring.start_test("Yellow slow pulse", False, phase="invalid")
+
     def test_swell_tracks_ring(self):
         import em_notification as n
         from array import array

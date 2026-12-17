@@ -181,7 +181,7 @@ async def _test_notification(request):
         return em_http.error("invalid_draft", "Invalid style.", 400)
     try:
         token = server.ring.start_test(data.get("style"), data.get("audible", False),
-                                       data.get("draft"))
+                                       data.get("draft"), data.get("phase", "both"))
     except ValueError as exc:
         return em_http.error("test_unavailable", str(exc), 400)
-    return em_http.ok({"token": token, "duration": 15})
+    return em_http.ok({"token": token, "duration": server.ring.test_duration})

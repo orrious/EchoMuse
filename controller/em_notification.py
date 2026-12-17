@@ -166,7 +166,7 @@ class Ring:
         self.wake = asyncio.Event()
         self.test_config = self.test_id = self.test_timer = None
 
-    def start_test(self, style, audible, draft=None):
+    def start_test(self, style, audible, draft=None, phase="both"):
         from uuid import uuid4
 
         device = self.devices.get(self.server.device_id)
@@ -178,6 +178,8 @@ class Ring:
             raise ValueError("This Dot is muted or busy. Try again when it is idle.")
         if audible and self.server.output_mute.muted:
             raise ValueError("This Dot's speaker is muted.")
+        if phase not in ("both", "arrival", "pending"):
+            raise ValueError("Choose arrival, pending or both.")
         if type(audible) is not bool or not isinstance(style, str):
             raise ValueError("Choose a pattern and audio setting.")
         # Isolated snapshot. Never persist a test or alter the ESPHome switch.
@@ -186,8 +188,13 @@ class Ring:
                                            style=style, enabled=True, audible=audible))
         self.test_config = config
         self.test_id = uuid4().hex
-        self.test_timer = asyncio.get_running_loop().call_later(15, self.stop_test, self.test_id)
+        self.test_duration = 1.5 if phase == "arrival" else 15
+        self.test_timer = asyncio.get_running_loop().call_later(
+            self.test_duration, self.stop_test, self.test_id)
         self.arm_cue()
+        if phase == "pending":
+            self.arrival_until = 0
+            self.cue_pending = False
         self.kick()
         return self.test_id
 

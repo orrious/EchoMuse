@@ -118,14 +118,14 @@ Import referenced custom rings before importing a profile that uses them.
 - Arrival plays once when the switch turns on and lasts 1.5 seconds.
 - Pending repeats until cleared. Gentle pulse follows the bright half of each
   pulsing ring cycle. The sound swells to the light peak and fades to silence.
-  Preview pending runs two cycles in your browser. Other chimes skip fast cycles
+  Preview pending runs for 15 seconds. Other chimes skip fast cycles
   to avoid overlap. Non-pulsing patterns repeat their cue every four seconds.
 
 Yellow slow pulse starts with steady yellow and Silver bells. Pending uses
 a four-second yellow pulse and Gentle pulse at 10% signal amplitude. These
 are approximate EchoMuse defaults. Adjust the pending level independently.
 Audio is opt-in. Muted or busy Echos skip playback. Choose Silent for either
-phase to disable its sound. Sound previews play only in the current browser.
+phase to disable its sound. Sound previews follow the selected preview device.
 
 ## Classic notification sounds
 
@@ -138,15 +138,15 @@ vary. The controller synthesizes each from overlapping sine waves and individual
 amplitude curves. No Amazon recordings are bundled. Classic is the yellow
 slow pulse arrival default unless you have already saved another sound.
 
-## Test one Dot
+## Preview a pattern
 
-Under Settings → Notifications → Test on one Dot, choose a connected device
-and a test pattern. When editing a style, the test uses the unsaved draft.
-Include sound is off by default. Turning it on requests audio only for this
-test even if household notifications or audio are disabled. The device's
-mute settings still apply.
+Under Settings → Notifications, use Preview device beside Controller pattern.
+Choose This browser or a connected Dot. Offline Dots appear disabled. Preview
+pattern plays arrival and pending for 15 seconds. Preview arrival and Preview
+pending use the same destination. Stop preview ends playback early.
 
-Test on device runs arrival and pending for 15 seconds. Stop test ends it
-early. The controller owns the timeout so closing the browser cannot leave
-the light on. A real notification takes priority. No test changes the saved
-pattern, turns on the ESPHome switch, or writes to Notification Desk.
+A Dot preview is silent unless Include sound is checked. This affects only
+the preview, independently of household audio. The device still honors mute.
+The preview uses the current pattern or unsaved draft. It never creates an
+inbox entry or changes the saved pattern. Selecting a new Controller pattern
+itself still changes the household default.
