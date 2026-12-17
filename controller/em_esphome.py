@@ -169,6 +169,10 @@ TTS_WAIT_TIMEOUT = em_turnclock.tts_wait_seconds(
 # Single media_player entity key — stable per connection.
 # Required: HA's ESPHome integration silently ignores devices with zero
 # entities (confirmed empirically, see session handoff finding #2).
+import em_notification
+
+RING_KEY = 7
+STYLE_KEY = 8
 MEDIA_PLAYER_KEY = 1
 # Entity keys are per-device and must be stable across reconnects — HA keys
 # its entity registry on them, so renumbering renames everyone's entities.
@@ -625,6 +629,14 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                     name="Microphone Muted",
                     icon="mdi:microphone-off",
                 )
+            if self._device_has("led_anim"):
+                yield api_pb2.ListEntitiesSwitchResponse(
+                    key=RING_KEY, object_id="notification_ring",
+                    name="Notification Ring", icon="mdi:bell-ring")
+                yield api_pb2.ListEntitiesSelectResponse(
+                    key=STYLE_KEY, object_id="notification_pattern",
+                    name="Notification Pattern", options=list(em_notification.PRESETS),
+                    icon="mdi:palette")
             yield api_pb2.ListEntitiesDoneResponse()
             return
 
@@ -632,6 +644,10 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                              api_pb2.SubscribeHomeAssistantStatesRequest)):
             log.debug(f"[{self._log_name}] {type(msg).__name__} from {self.peer}")
             yield self._media_state_msg()
+            if self._device_has("led_anim"):
+                ring = self._owning_server.ring
+                yield api_pb2.SwitchStateResponse(key=RING_KEY, state=ring.enabled)
+                yield api_pb2.SelectStateResponse(key=STYLE_KEY, state=ring.style)
             # Otherwise HA shows "unknown" until the button is next pressed.
             if self._mic_capable:
                 yield self._mic_muted_msg()
@@ -688,6 +704,17 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                 self._apply_wake_word(want)
             yield _HANDLED
             return
+
+        if self._device_has("led_anim"):
+            ring = self._owning_server.ring
+            if isinstance(msg, api_pb2.SwitchCommandRequest) and msg.key == RING_KEY:
+                ring.configure(msg.state, ring.style)
+                yield api_pb2.SwitchStateResponse(key=RING_KEY, state=ring.enabled)
+                return
+            if isinstance(msg, api_pb2.SelectCommandRequest) and msg.key == STYLE_KEY:
+                ring.configure(ring.enabled, msg.state)
+                yield api_pb2.SelectStateResponse(key=STYLE_KEY, state=ring.style)
+                return
 
         if isinstance(msg, api_pb2.MediaPlayerCommandRequest):
             device_id = (self._owning_server.device_id
@@ -2211,6 +2238,7 @@ class DeviceESPhomeServer:
         # The physical mic mute button (#438) and HA's wake word picker
         # (#286). On the server so both outlive a reconnect: `mic_muted` is
         # compared against to tell a press from the device's re-report.
+        self.ring = em_notification.Ring(self, em_state.devices)
         self.mic_muted: bool = False
         self.wake_word_enabled: bool = True
         # What HA last read of it, None until it asks (em_wakeword.ha_needs_refresh).
@@ -2353,6 +2381,8 @@ class DeviceESPhomeServer:
         log.info(f"[esphome.{self.device_id[-8:]}] Listening on {host}:{self.port}")
 
     async def stop(self) -> None:
+        if self.ring.enabled:
+            self.ring.configure(False, self.ring.style)
         # Detach state up front so a device reconnect during the await below
         # sees _server is None and starts a fresh listener, instead of
         # trusting a listener that close() has already shut down.
