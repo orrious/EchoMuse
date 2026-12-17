@@ -92,6 +92,36 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
             await self.ring.task
             play.assert_awaited_once()
 
+    async def test_arrival_pending_repeat_and_clear(self):
+        import em_notification as n
+        from unittest.mock import patch
+        self.server.output_mute = SimpleNamespace(muted=False)
+        self.device.speaker_busy = 0
+        self.device.cancel_event = asyncio.Event()
+        play = AsyncMock()
+        with patch.dict(n.preferences.data, audible=True), patch.object(n, "play_pcm", play):
+            self.ring.enabled = True
+            self.ring.arm_cue()
+            await self.ring.refresh()
+            self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "solid")
+            play.assert_awaited_once_with(self.device, n.CHIME_AUDIO["Silver bells"])
+            self.ring.arrival_until = 0
+            await self.ring.refresh()
+            self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "pulse")
+            self.assertEqual(play.await_count, 1)
+            for expected in (2, 3):
+                self.ring.next_cue = asyncio.get_running_loop().time() - .01
+                await self.ring.refresh()
+                self.assertEqual(play.await_count, expected)
+                self.assertEqual(play.await_args.args[1], n.QUIET_AUDIO["Gentle pulse", 10])
+                await self.ring.refresh()
+                self.assertEqual(play.await_count, expected)
+            self.ring.enabled = False
+            self.ring.next_cue = 0
+            await self.ring.refresh()
+            self.assertEqual(play.await_count, 3)
+            self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "off")
+
     async def test_chime_library(self):
         import em_notification as n
         self.assertEqual(set(n.DEFAULT_CHIMES), set(n.PRESETS))

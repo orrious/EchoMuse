@@ -37,6 +37,9 @@ CHIMES = {
 DEFAULT_CHIMES = dict(zip(PRESETS, list(CHIMES)[1:], strict=True))
 
 
+CHIMES["Gentle pulse"] = [1175]
+
+
 def chime_pcm(name):
     """48 kHz mono signed PCM. Short fades avoid clicks between notes."""
     from array import array
@@ -48,6 +51,8 @@ def chime_pcm(name):
         for i in range(12000):
             t = i / 48000
             gain = min(1, t / .012, (.25 - t) / .22)
+            if name == "Gentle pulse":
+                gain = math.sin(math.pi * t / .25) ** 2
             samples.append(round(3600 * gain * math.sin(math.tau * hz * t)))
     if sys.byteorder != "little":
         samples.byteswap()
@@ -55,6 +60,16 @@ def chime_pcm(name):
 
 
 CHIME_AUDIO = {name: chime_pcm(name) for name in CHIMES}
+
+
+def quiet_cue(pcm, level):
+    from array import array
+    samples = array("h", pcm)
+    return array("h", (round(v * level / 100) for v in samples)).tobytes()
+
+
+LEVELS = (5, 10, 25, 50, 100)
+QUIET_AUDIO = {(k, level): quiet_cue(v, level) for k, v in CHIME_AUDIO.items() for level in LEVELS[:-1]}
 
 
 class Ring:
@@ -69,6 +84,8 @@ class Ring:
             if saved in PRESETS:
                 self.style = saved
         self.cue_pending = False
+        self.arrival_until = self.next_cue = 0
+        self.delay = 1
         self.broadcast = False
         self.enabled = False
         self.task = None
@@ -76,6 +93,7 @@ class Ring:
 
     def arm_cue(self):
         data = preferences.data
+        self.arrival_until = asyncio.get_running_loop().time() + 1.5 if data["enabled"] else 0
         self.cue_pending = data["enabled"] and data["audible"]
 
     def set_broadcast(self, enabled, *, announce=True):
@@ -84,6 +102,7 @@ class Ring:
                 self.arm_cue()
             else:
                 self.cue_pending = False
+                self.arrival_until = 0
             self.broadcast = enabled
             self.configure(self.enabled, self.style)
 
@@ -99,6 +118,7 @@ class Ring:
             self.arm_cue()
         if not enabled and not self.broadcast:
             self.cue_pending = False
+            self.arrival_until = 0
         self.enabled = enabled
         self.wake.set()
         if self.task is None or self.task.done():
@@ -107,6 +127,7 @@ class Ring:
     async def run(self):
         while True:
             self.wake.clear()
+            started = asyncio.get_running_loop().time()
             try:
                 await self.refresh()
             except Exception:
@@ -114,46 +135,69 @@ class Ring:
             if not (self.enabled or self.broadcast) and not self.wake.is_set():
                 return
             try:
-                await asyncio.wait_for(self.wake.wait(), 1)
+                await asyncio.wait_for(self.wake.wait(), max(.02, started + self.delay - asyncio.get_running_loop().time()))
             except asyncio.TimeoutError:
                 pass
 
     async def refresh(self):
-        play, self.cue_pending = self.cue_pending, False
+        now = asyncio.get_running_loop().time()
+        self.delay = 1
         device = self.devices.get(self.server.device_id)
         if not device or not device.led_anim_capable:
             return
-        now = asyncio.get_running_loop().time()
         owner, until = getattr(device, "notification_frame", (None, 0))
-        anim = {"pattern": "off"}
-        style = None
-        if preferences.data["enabled"] and (self.enabled or self.broadcast) and not self.server.mic_muted:
-            if device.is_busy() or device.timer_alarm_ringing:
-                return
-            style = preferences.data["style"] if self.broadcast else self.style
-            pattern, colors, period = preferences.animation() if self.broadcast else PRESETS[style]
-            frame = (style, pattern, colors, period)
-            if not play and owner == frame and now < until:
-                return
-            anim = dict(pattern=pattern, colors=colors, periodMs=period, ttlSec=25)
-        elif owner is None:
+        data = preferences.data
+        if not (data["enabled"] and (self.enabled or self.broadcast)) or self.server.mic_muted:
+            self.arrival_until = 0
+            if owner is not None:
+                await self.send_frame(device, None, {"pattern": "off"}, 0)
             return
-        device.notification_frame = (frame if style else None, now + 12)
+        if device.is_busy() or device.timer_alarm_ringing:
+            return
+        style = data["style"] if self.broadcast else self.style
+        profile = data["phases"][style]
+        arrival = now < self.arrival_until
+        phase = "arrival" if arrival else "pending"
+        ring = profile[phase] or style
+        pattern, colors, period = preferences.animation(ring)
+        frame = (phase, style, ring, pattern, colors, period)
+        changed = owner != frame
+        cycle = period / 1000 if pattern == "pulse" else 4
+        # For fast pulses skip whole cycles so cues never overlap.
+        import math
+        interval = cycle * math.ceil(1.5 / cycle)
+        if changed or now >= until:
+            anim = dict(pattern=pattern, colors=colors, periodMs=period, ttlSec=25)
+            await self.send_frame(device, frame, anim, now + cycle * math.ceil(12 / cycle))
+            self.next_cue = now + max(.04, cycle / 2 - .125)
+        if arrival:
+            self.delay = min(1, self.arrival_until - now)
+            if self.cue_pending:
+                self.cue_pending = False
+                await self.play_chime(device, data["sounds"][style], 100)
+        else:
+            self.cue_pending = False
+            if now >= self.next_cue:
+                self.next_cue += (1 + int((now - self.next_cue) / interval)) * interval
+                await self.play_chime(device, profile["pendingSound"], profile["level"])
+            self.delay = min(1, self.next_cue - now)
+
+    async def send_frame(self, device, frame, anim, until):
+        old = getattr(device, "notification_frame", (None, 0))
+        device.notification_frame = (frame, until)
         try:
             await device.control_ws.send(json.dumps(dict(type="led_anim", anim=anim)))
         except Exception:
-            device.notification_frame = (owner, 0)
+            device.notification_frame = old
             raise
-        LOG.info("[%s] Notification ring sent: %s", self.server.device_id, style or "off")
-        if play and style:
-            await self.play_chime(device, style)
+        LOG.info("[%s] Notification ring sent: %s", self.server.device_id,
+                 f"{frame[0]} {frame[2]}" if frame else "off")
 
-    async def play_chime(self, device, style):
+    async def play_chime(self, device, name, level):
         data = preferences.data
-        name = data["sounds"].get(style, "Silent")
         if not data["audible"] or name == "Silent":
             return
-        pcm = CHIME_AUDIO[name]
+        pcm = CHIME_AUDIO[name] if level == 100 else QUIET_AUDIO[name, level]
         if (not (self.enabled or self.broadcast) or not preferences.data["enabled"]
                 or not preferences.data["audible"] or self.server.mic_muted
                 or self.server.output_mute.muted or device.is_busy() or device.speaker_busy
@@ -225,7 +269,26 @@ class Preferences:
             if not isinstance(cue, str) or cue not in CHIMES:
                 raise ValueError("Choose a supported chime.")
             choices[key] = cue
-        return dict(enabled=data["enabled"], style=style, custom=clean,
+        phases = data.get("phases", {})
+        if not isinstance(phases, dict):
+            raise ValueError("Invalid notification phases.")
+        profiles = {}
+        for key in choices:
+            item = phases.get(key, {})
+            if not isinstance(item, dict):
+                raise ValueError("Invalid phase settings.")
+            arrival = item.get("arrival", "Yellow steady" if key == "Yellow slow pulse" else "")
+            pending = item.get("pending", "")
+            sound = item.get("pendingSound", "Gentle pulse")
+            level = item.get("level", 10)
+            if type(level) is not int or level not in LEVELS:
+                raise ValueError("Choose a supported pending volume.")
+            if not isinstance(sound, str) or sound not in CHIMES:
+                raise ValueError("Choose a supported pending sound.")
+            if any(not isinstance(v, str) or (v and v not in choices) for v in (arrival, pending)):
+                raise ValueError("Choose existing rings for both phases.")
+            profiles[key] = dict(arrival=arrival, pending=pending, pendingSound=sound, level=level)
+        return dict(enabled=data["enabled"], style=style, custom=clean, phases=profiles,
                     audible=audible, sounds=choices)
 
     def save(self, data):
@@ -238,8 +301,8 @@ class Preferences:
     def options(self):
         return [*PRESETS, *self.data["custom"]]
 
-    def animation(self):
-        style = self.data["style"]
+    def animation(self, style=None):
+        style = style or self.data["style"]
         if style in PRESETS:
             return PRESETS[style]
         spec = self.data["custom"][style]

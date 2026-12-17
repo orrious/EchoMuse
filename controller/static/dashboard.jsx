@@ -11013,7 +11013,13 @@ function NotificationSettings() {
   useEffect(() => { API.get(url).then(setCfg).catch(fail); }, []);
   if (!cfg) return <div role="status">{note || 'Loading notification styles…'}</div>;
   const sound = edit ? edit.sound : cfg.sounds[cfg.style];
-  async function previewSound() {
+  const profile = edit ? edit.profile : cfg.phases[cfg.style];
+  function setPhase(change) {
+    const next = {...profile,...change};
+    if (edit) setEdit({...edit,profile:next});
+    else save({phases:{...cfg.phases,[cfg.style]:next}});
+  }
+  async function previewSound(sound,level) {
     try {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       await ctx.resume();
@@ -11023,9 +11029,14 @@ function NotificationSettings() {
         const tone=ctx.createOscillator(), gain=ctx.createGain(), t=start+i*.25;
         tone.frequency.value=hz;
         gain.gain.setValueAtTime(0,t);
-        gain.gain.linearRampToValueAtTime(.11,t+.012);
-        gain.gain.setValueAtTime(.11,t+.03);
+        const amplitude = .11*level/100;
+        if (sound==='Gentle pulse') {
+          for (let j=1;j<=32;j++) gain.gain.linearRampToValueAtTime(amplitude*Math.sin(Math.PI*j/32)**2,t+j/128);
+        } else {
+        gain.gain.linearRampToValueAtTime(amplitude,t+.012);
+        gain.gain.setValueAtTime(amplitude,t+.03);
         gain.gain.linearRampToValueAtTime(0,t+.25);
+        }
         tone.connect(gain).connect(ctx.destination);
         tone.start(t); tone.stop(t+.25);
         if (i===notes.length-1) tone.onended=()=>ctx.close();
@@ -11049,13 +11060,16 @@ function NotificationSettings() {
     if (!file) return;
     try {
       if (file.size > 32768) throw Error('Use a style file under 32 KB.');
-      const {name,pattern,colors,periodMs,sound="Soft bell"} = JSON.parse(await file.text());
+      const {name,pattern,colors,periodMs,sound="Soft bell",profile={arrival:"",pending:"",pendingSound:"Gentle pulse",level:10}} = JSON.parse(await file.text());
       if (typeof name !== 'string' || !['pulse','spin','rotate','solid'].includes(pattern) ||
           !Array.isArray(colors) || colors.length < 1 || colors.length > 12 ||
           !colors.every(c=>Array.isArray(c) && c.length===3 && c.every(v=>Number.isInteger(v)&&v>=0&&v<=255)) ||
           !Number.isInteger(periodMs)) throw Error('Choose an EchoMuse style JSON file.');
       if (!Object.hasOwn(cfg.chimes,sound)) throw Error('Unknown notification sound.');
-      setEdit({name,pattern,colors,periodMs,sound}); setNote('Review the imported style, then save.');
+      if (!profile || !Object.hasOwn(cfg.chimes,profile.pendingSound) || ![5,10,25,50,100].includes(profile.level) ||
+          ![profile.arrival,profile.pending].every(n=>n==='' || Object.hasOwn(cfg.presets,n) || Object.hasOwn(cfg.custom,n)))
+        throw Error('Check the phase settings and import referenced rings first.');
+      setEdit({name,pattern,colors,periodMs,sound,profile}); setNote('Review the imported style, then save.');
     } catch(e) { fail(e); }
   }
   const duration = Math.max(400,Math.min(10000,spec.periodMs || 1000));
@@ -11067,7 +11081,7 @@ function NotificationSettings() {
       @media(prefers-reduced-motion:reduce){.em-ring-example{animation:none!important}}`}</style>
     <Toggle label="Enable notifications" sub="Show notification rings on all compatible Echos. Turning this off keeps pending messages."
       disabled={busy || !!edit} value={cfg.enabled} onChange={enabled=>save({enabled})}/>
-    <Toggle label="Audible notifications" sub="Play the selected chime once when a ring turns on. Muted or busy Echos stay quiet."
+    <Toggle label="Audible notifications" sub="Play arrival and repeating pending sounds. Previews play only in this browser."
       disabled={busy || !!edit} value={cfg.audible} onChange={audible=>save({audible})}/>
     <div style={{...row,background:'var(--card)',padding:18,borderRadius:16,gap:22}}>
       <div style={{background:'#171b22',borderRadius:'50%',padding:8}}>
@@ -11086,18 +11100,36 @@ function NotificationSettings() {
         <div style={{color:'var(--muted)',fontSize:13}}>Home Assistant uses this pattern for controller broadcasts. Individual Echos keep their own settings.</div>
       </div>
     </div>
-    <div style={row}>
-      <label>Sound for this pattern <select style={field} disabled={busy} value={sound}
-        onChange={e=>edit ? setEdit({...edit,sound:e.target.value}) : save({sounds:{...cfg.sounds,[cfg.style]:e.target.value}})}>
-        {Object.keys(cfg.chimes).map(n=><option key={n}>{n}</option>)}
-      </select></label>
-      <Pill small disabled={sound==='Silent'} onClick={previewSound}>Preview in browser</Pill>
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(245px,1fr))',gap:14}}>
+      {['arrival','pending'].map(phase=>{
+        const pending = phase==='pending';
+        const cue = pending ? profile.pendingSound : sound;
+        const title = pending ? 'Pending' : 'Arrival';
+        return <div key={phase} style={{display:'grid',gap:10,alignContent:'start',padding:16,background:'var(--card)',borderRadius:14}}>
+          <SectionLabel>{title}</SectionLabel>
+          <div style={{fontSize:13,color:'var(--muted)'}}>{pending?'Repeats until cleared':'Plays once for 1.5 seconds'}</div>
+          <label>Ring <select aria-label={title+' ring'} style={{...field,width:'100%'}} disabled={busy} value={profile[phase]}
+            onChange={e=>setPhase({[phase]:e.target.value})}>
+            <option value="">Use this style</option>
+            {[...Object.keys(cfg.presets),...Object.keys(cfg.custom)].map(n=><option key={n}>{n}</option>)}
+          </select></label>
+          <label>Sound <select aria-label={title+' sound'} style={{...field,width:'100%'}} disabled={busy} value={cue}
+            onChange={e=>pending ? setPhase({pendingSound:e.target.value}) : edit ? setEdit({...edit,sound:e.target.value}) : save({sounds:{...cfg.sounds,[cfg.style]:e.target.value}})}>
+            {Object.keys(cfg.chimes).map(n=><option key={n}>{n}</option>)}
+          </select></label>
+          {pending && <label>Relative volume <select style={field} value={profile.level} disabled={busy || cue==='Silent'}
+            onChange={e=>setPhase({level:Number(e.target.value)})}>
+            {[5,10,25,50,100].map(n=><option key={n} value={n}>{n}%</option>)}
+          </select></label>}
+          <Pill small disabled={cue==='Silent'} onClick={()=>previewSound(cue,pending?profile.level:100)}>Preview {phase} sound</Pill>
+        </div>;
+      })}
     </div>
     {!edit ? <div style={row}>
-      <Pill accent disabled={busy} onClick={()=>{setEdit({...spec,name:'',sound});setNote('');}}>Create style</Pill>
+      <Pill accent disabled={busy} onClick={()=>{setEdit({...spec,name:'',sound,profile});setNote('');}}>Create style</Pill>
       <label style={{cursor:'pointer',textDecoration:'underline'}}>Import JSON<input type="file" accept=".json,application/json" hidden disabled={busy}
         onChange={e=>{readFile(e.target.files[0]);e.target.value='';}}/></label>
-      <a style={{color:'var(--text)'}} download={cfg.style+'.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({name:cfg.style,...spec,sound},null,2))}>Export style</a>
+      <a style={{color:'var(--text)'}} download={cfg.style+'.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({name:cfg.style,...spec,sound,profile},null,2))}>Export style</a>
       {!Array.isArray(selected) && <Pill danger disabled={busy} onClick={()=>{
         if (!window.confirm('Delete '+cfg.style+' and restore the yellow pulse?')) return;
         const custom={...cfg.custom}; delete custom[cfg.style]; save({custom,style:'Yellow slow pulse'});
@@ -11120,7 +11152,7 @@ function NotificationSettings() {
         <Pill small disabled={edit.colors.length===1} onClick={()=>setEdit({...edit,colors:edit.colors.slice(0,-1)})}>Remove last</Pill>
       </>}</div>
       <div style={row}><Pill accent disabled={busy || collision || !edit.name.trim()} onClick={()=>{
-        const {name,sound,...style}=edit;save({style:name.trim(),sounds:{...cfg.sounds,[name.trim()]:sound},custom:{...cfg.custom,[name.trim()]:style}});
+        const {name,sound,profile,...style}=edit;save({style:name.trim(),phases:{...cfg.phases,[name.trim()]:profile},sounds:{...cfg.sounds,[name.trim()]:sound},custom:{...cfg.custom,[name.trim()]:style}});
       }}>Save and select</Pill><Pill disabled={busy} onClick={()=>{setEdit(null);setNote('');}}>Cancel</Pill>
       {collision && <span>Choose a new name.</span>}</div>
     </>}

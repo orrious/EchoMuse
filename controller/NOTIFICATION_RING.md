@@ -105,14 +105,20 @@ data:
   delivery: [desk_household, echomuse_controller]
 ```
 
-## Audible patterns
+## Arrival and pending cues
 
-In Settings → Notifications, choose a pattern and set **Sound for this pattern**.
-Preview in browser plays locally even when household audio is disabled.
-Enable **Audible notifications** to play a chime on the Echos. The audio
-switch defaults to off for existing and new installations. Choose Silent
-to opt a pattern out. Exported styles include the sound name.
+In Settings → Notifications, select a style, then choose a ring and sound
+for each phase. Use this style follows the selected pattern. Ring references
+use only the animation, so they cannot trigger chains of other profiles.
+Import referenced custom rings before importing a profile that uses them.
 
-A new ring activation plays the selected cue once. A light refresh, a change
-to settings or another send while the switch stays on does not replay it.
-Busy and muted devices skip the chime. Playback uses each Echo's normal volume.
+- Arrival plays once when the switch turns on and lasts 1.5 seconds.
+- Pending repeats until cleared. For a pulse the quiet cue targets the
+  brightness peak. Fast pulses skip cycles to avoid overlapping sounds.
+  Other patterns repeat their pending cue every four seconds.
+
+Yellow slow pulse starts with steady yellow and Silver bells. Pending uses
+a four-second yellow pulse and Gentle pulse at 10% signal amplitude. These
+are approximate EchoMuse defaults. Adjust the pending level independently.
+Audio is opt-in. Muted or busy Echos skip playback. Choose Silent for either
+phase to disable its sound. Sound previews play only in the current browser.
