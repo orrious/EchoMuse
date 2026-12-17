@@ -647,7 +647,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
             if self._device_has("led_anim"):
                 ring = self._owning_server.ring
                 yield api_pb2.SwitchStateResponse(key=RING_KEY, state=ring.enabled)
-                yield api_pb2.SelectStateResponse(key=STYLE_KEY, state=em_notification.preferences.label(ring.style))
+                yield _controller.selection_state()
             # Otherwise HA shows "unknown" until the button is next pressed.
             if self._mic_capable:
                 yield self._mic_muted_msg()
@@ -708,12 +708,12 @@ class EchoMuseSatellite(SatelliteServerProtocol):
         if self._device_has("led_anim"):
             ring = self._owning_server.ring
             if isinstance(msg, api_pb2.SwitchCommandRequest) and msg.key == RING_KEY:
-                ring.configure(msg.state, ring.style)
+                ring.configure(msg.state)
                 yield api_pb2.SwitchStateResponse(key=RING_KEY, state=ring.enabled)
                 return
             if isinstance(msg, api_pb2.SelectCommandRequest) and msg.key == STYLE_KEY:
-                ring.configure(ring.enabled, em_notification.preferences.resolve(msg.state))
-                yield api_pb2.SelectStateResponse(key=STYLE_KEY, state=em_notification.preferences.label(ring.style))
+                _controller.select(msg.state, publish=True)
+                yield _controller.selection_state()
                 return
 
         if isinstance(msg, api_pb2.MediaPlayerCommandRequest):
@@ -2385,7 +2385,7 @@ class DeviceESPhomeServer:
         if self.ring.broadcast:
             self.ring.set_broadcast(False)
         if self.ring.enabled:
-            self.ring.configure(False, self.ring.style)
+            self.ring.configure(False)
         # Detach state up front so a device reconnect during the await below
         # sees _server is None and starts a fresh listener, instead of
         # trusting a listener that close() has already shut down.
@@ -2480,9 +2480,7 @@ class ControllerProtocol(SatelliteServerProtocol):
             yield api_pb2.SwitchStateResponse(key=RING_KEY, state=self.fleet.enabled)
             yield from self.settings_states()
         elif isinstance(msg, api_pb2.SelectCommandRequest) and msg.key == STYLE_KEY:
-            prefs = em_notification.preferences
-            if msg.state in prefs.options():
-                self.fleet.save(dict(prefs.data, style=prefs.resolve(msg.state)))
+            self.fleet.select(msg.state)
             yield from self.settings_states()
         elif isinstance(msg, api_pb2.SwitchCommandRequest) and msg.key == ENABLE_KEY:
             self.fleet.save(dict(em_notification.preferences.data, enabled=msg.state))
@@ -2497,7 +2495,7 @@ class ControllerProtocol(SatelliteServerProtocol):
     def settings_states(self):
         data = em_notification.preferences.data
         yield api_pb2.SwitchStateResponse(key=ENABLE_KEY, state=data["enabled"])
-        yield api_pb2.SelectStateResponse(key=STYLE_KEY, state=em_notification.preferences.label(data["style"]))
+        yield self.fleet.selection_state()
 
 
 class ControllerEndpoint:
@@ -2505,20 +2503,37 @@ class ControllerEndpoint:
         self.client = self.listener = self.info = None
         self.enabled = False
 
+    def selection_state(self):
+        prefs = em_notification.preferences
+        return api_pb2.SelectStateResponse(key=STYLE_KEY, state=prefs.label(prefs.data["style"]))
+
+    def select(self, label, publish=False):
+        prefs = em_notification.preferences
+        key = prefs.resolve(label)
+        if key is not None and key != prefs.data["style"]:
+            self.save(dict(prefs.data, style=key), publish=publish)
+
     def save(self, data, publish=False):
         prefs = em_notification.preferences
         old = prefs.options()
+        previous = prefs.data["style"]
         prefs.save(data)
-        renamed = old != prefs.options()
+        options_changed = old != prefs.options()
         for server in _servers.values():
-            if server.ring.style not in prefs.available():
-                server.ring.configure(server.ring.enabled, prefs.data["style"])
-            if renamed and server.get_satellite() and "led_anim" in server.capabilities:
-                server.get_satellite().disconnect()
+            satellite = server.get_satellite()
+            if satellite and "led_anim" in server.capabilities:
+                if options_changed:
+                    satellite.disconnect()
+                elif previous != prefs.data["style"]:
+                    try:
+                        satellite._send_one(self.selection_state())
+                    except Exception as exc:
+                        log.debug("Notification selection push failed: %s", exc)
+                        satellite.disconnect()
             if server.ring.broadcast or server.ring.enabled:
                 server.ring.wake.set()
         if publish and self.client:
-            if old != prefs.options():
+            if options_changed:
                 # ESPHome enumerates options only during the handshake.
                 self.client.close()
             else:

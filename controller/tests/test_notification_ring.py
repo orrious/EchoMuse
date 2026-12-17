@@ -4,7 +4,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
+
+import em_notification as notification
 
 from em_notification import PRESETS, Ring
 
@@ -14,17 +16,19 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
+        self.prefs = notification.Preferences(self.root / "settings.json")
+        self.enterContext(patch.object(notification, "preferences", self.prefs))
         self.server = SimpleNamespace(device_id="office", mic_muted=False)
         self.send = AsyncMock()
         self.device = SimpleNamespace(led_anim_capable=True, timer_alarm_ringing=False,
                                       is_busy=lambda: False, control_ws=SimpleNamespace(send=self.send))
-        self.ring = Ring(self.server, {"office": self.device}, self.root)
+        self.ring = Ring(self.server, {"office": self.device})
 
     async def test_presets_and_clear(self):
-        self.assertEqual(self.ring.style, "Yellow slow pulse")
+        self.assertEqual(self.prefs.data["style"], "Yellow slow pulse")
         self.ring.enabled = True
         for style, (pattern, colors, period) in PRESETS.items():
-            self.ring.style = style
+            self.prefs.data["style"] = style
             await self.ring.refresh()
             anim = json.loads(self.send.call_args.args[0])["anim"]
             if pattern == "flash":
@@ -43,7 +47,7 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "reserved"):
             Preferences.validate(dict(enabled=True, style="S", custom={"S":dict(pattern="solid",colors=[[255,0,0]])}))
         self.ring.enabled = True
-        self.ring.style = CRITICAL
+        self.prefs.data["style"] = CRITICAL
         self.ring.arm_cue()
         await self.ring.refresh()
         self.assertEqual(json.loads(self.send.call_args.args[0])["anim"],
@@ -73,24 +77,32 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         await self.ring.refresh()
         self.send.assert_awaited_once()
 
-    async def test_preference_survives_restart(self):
-        self.ring.configure(False, "Green pulse")
-        await asyncio.wait_for(self.ring.task, 2)
-        self.assertEqual(Ring(self.server, {}, self.root).style, "Green pulse")
-        self.send.assert_not_called()
+    async def test_shared_selection_survives_restart(self):
+        other = Ring(self.server, {"office": self.device})
+        self.prefs.save(dict(self.prefs.data, style="Green pulse"))
+        restored = notification.Preferences(self.prefs.path)
+        restored.load()
+        with patch.object(notification, "preferences", restored):
+            for ring in (self.ring, other):
+                ring.enabled = True
+                await ring.refresh()
+                self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["colors"],
+                                 PRESETS["Green pulse"][1])
+        self.assertEqual(list(self.root.iterdir()), [self.prefs.path])
 
     async def test_broadcast_preserves_local_intent(self):
         self.ring.set_broadcast(True)
         await self.ring.refresh()
         self.assertFalse(self.ring.enabled)
         self.send.assert_awaited_once()
-        self.ring.configure(True, "Green pulse")
+        self.prefs.data["style"] = "Green pulse"
+        self.ring.configure(True)
         self.ring.set_broadcast(False)
         await self.ring.refresh()
         self.assertTrue(self.ring.enabled)
         self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["colors"],
                          PRESETS["Green pulse"][1])
-        self.ring.configure(False, self.ring.style)
+        self.ring.configure(False)
         await asyncio.wait_for(self.ring.task, 2)
         self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "off")
 
@@ -112,9 +124,9 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
             self.ring.set_broadcast(False)
             await self.ring.task
             self.server.output_mute.muted = True
-            self.ring.configure(True, self.ring.style)
+            self.ring.configure(True)
             await asyncio.sleep(.1)
-            self.ring.configure(False, self.ring.style)
+            self.ring.configure(False)
             await self.ring.task
             play.assert_awaited_once()
 
@@ -170,7 +182,7 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.ring.task, 1)
         other.assert_not_called()
         self.assertEqual(original, json.dumps(n.preferences.data))
-        self.assertFalse(self.ring.path.exists())
+        self.assertFalse(self.prefs.path.exists())
 
     async def test_dot_draft_and_stop(self):
         self.device.speaker_busy = 0
@@ -182,7 +194,7 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.ring.stop_test(token))
         await asyncio.wait_for(self.ring.task, 1)
         self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "off")
-        self.assertEqual(self.ring.style, "Yellow slow pulse")
+        self.assertEqual(self.prefs.data["style"], "Yellow slow pulse")
         self.server.mic_muted = True
         with self.assertRaises(ValueError):
             self.ring.start_test("Green pulse", False)

@@ -1,6 +1,5 @@
 """Low-priority, renewable device-side notification lights."""
 import asyncio
-import hashlib
 from functools import lru_cache
 import json
 import logging
@@ -144,18 +143,9 @@ def pulse_pcm(period_ms, level):
 
 
 class Ring:
-    def __init__(self, server, devices, root=Path("data")):
+    def __init__(self, server, devices):
         self.server = server
         self.devices = devices
-        key = hashlib.sha256(server.device_id.encode()).hexdigest()[:24]
-        self.path = root / f"notification-{key}.txt"
-        self.style = preferences.available()[0]
-        if self.path.exists():
-            saved = self.path.read_text().strip()
-            if saved == "Red steady":
-                saved = CRITICAL
-            if saved in preferences.available():
-                self.style = saved
         self.cue_pending = False
         self.arrival_until = self.next_cue = 0
         self.delay = 1
@@ -227,16 +217,9 @@ class Ring:
                 self.cue_pending = False
                 self.arrival_until = 0
             self.broadcast = enabled
-            self.configure(self.enabled, self.style)
+            self.configure(self.enabled)
 
-    def configure(self, enabled, style):
-        if style not in preferences.available():
-            return
-        if style != self.style:
-            tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(style)
-            tmp.replace(self.path)
-            self.style = style
+    def configure(self, enabled):
         self.stop_test()
         if enabled and not self.enabled and not self.broadcast:
             self.arm_cue()
@@ -276,7 +259,7 @@ class Ring:
             return
         if device.is_busy() or device.timer_alarm_ringing:
             return
-        style = data["style"] if self.broadcast or self.test_config else self.style
+        style = data["style"]
         profile = data["phases"][style]
         arrival = now < self.arrival_until
         phase = "arrival" if arrival else "pending"

@@ -30,7 +30,9 @@ Use the automation below to restore outstanding household requests after restart
 ## Individual controls
 
 On a satellite supporting led_anim, open its Home Assistant device page.
-Notification Pattern saves the choice per device in the controller data directory.
+Notification Pattern mirrors the controller. Changing it on any Dot updates the
+controller and every compatible Dot. Adding, renaming, deleting or restoring a
+notification refreshes all ESPHome option lists. Legacy per-device choices are ignored.
 Notification Ring turns the selected light on or off silently. Yellow slow pulse
 approximates the [Echo notification cue](https://digprjsurvey.amazon.com/csad/help/node/GKLDRFT7FP4FZE56).
 Steady red is reserved for microphone mute. Choose Critical red flash for
@@ -170,7 +172,7 @@ automation that selects an option by its old display name.
 
 ## Delete a notification
 
-In Edit, select Delete notification and confirm. The controller and affected
+In Edit, select Delete notification and confirm. The controller and all
 Dots switch to the first remaining notification. Keep at least one available.
 Custom notifications are permanently removed. Deleted built-in notifications
 can be restored with their factory settings from Deleted built-in notifications.
