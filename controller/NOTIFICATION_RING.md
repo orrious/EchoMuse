@@ -212,3 +212,11 @@ Custom notifications are permanently removed. Deleted built-in notifications
 can be restored with their factory settings from Deleted built-in notifications.
 Check Home Assistant automations that select the deleted name. This operation
 does not delete any messages in the Supernotify inbox.
+
+## Private colors
+
+Open **Supernotify → Recipients → Edit → EchoMuse** on a person. Select the
+controller, choose **All Dots** or individual Dots, and pick a color. Set
+the controller to **Disabled** to opt out. Anyone near the selected devices
+can see that color. The indicator is silent. See the
+[private indicator contract](NOTIFICATION_HANDOFF.md#private-indicators-from-supernotify).

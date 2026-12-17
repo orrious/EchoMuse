@@ -24,6 +24,28 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
                                       is_busy=lambda: False, control_ws=SimpleNamespace(send=self.send))
         self.ring = Ring(self.server, {"office": self.device})
 
+    async def test_private_indicators(self):
+        self.server.mac_address = "02:EC:00:00:00:01"
+        snapshot = notification.private_snapshot('{"*":[[0,255,255]],"02ec00000001":[[80,0,255]]}')
+        self.ring.set_private(snapshot)
+        start = self.ring.private_start
+        data = self.prefs.data
+        self.assertEqual(self.ring.private_color(start, data, notification.INFO), (0,255,255))
+        self.assertEqual(self.ring.private_color(start+4, data, notification.INFO), (80,0,255))
+        self.ring.set_broadcast(True, style=notification.INFO, announce=False)
+        self.assertIsNone(self.ring.private_color(start+8, data, notification.INFO))
+        self.ring.set_broadcast(True, style=notification.CRITICAL, announce=False)
+        self.assertIsNone(self.ring.private_color(start, data, notification.CRITICAL))
+        self.ring.set_broadcast(False)
+        await self.ring.refresh()
+        self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["colors"], [[0,255,255]])
+        self.ring.set_private({"02ec00000002":[(0,255,255)]})
+        await asyncio.wait_for(self.ring.task, 2)
+        self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "off")
+        for invalid in ('{"*":[[0,0,0]]}', '{"*":[[256,0,0]]}', '{"unknown":[[1,2,3]]}', '[]'):
+            with self.assertRaises(ValueError):
+                notification.private_snapshot(invalid)
+
     async def test_presets_and_clear(self):
         self.assertEqual(self.prefs.data["style"], "Yellow slow pulse")
         self.ring.enabled = True

@@ -103,3 +103,29 @@ messages kept Info on. Acknowledging the first left Info on, and acknowledging
 the last turned it off. The generic ring remained off throughout. The test
 used distinct notification IDs, titles and message bodies. Confirm both items
 are pending before testing the first acknowledgment.
+
+## Private indicators from Supernotify
+
+The recipient editor in Supernotify 2.22.0-beta.6 discovers EchoMuse through
+Home Assistant's ESPHome entries. Select a controller, then All Dots or
+one or more of its voice endpoints and an RGB color. This is opt-in. It
+does not change the Voice Match Speaker mapping or the shared picker.
+
+The controller advertises an ESPHome action named `private_rings_<controller MAC>`
+with a single string argument, `indicators`. A complete JSON snapshot maps
+a lowercase 12-digit Dot MAC (or `*` for the fleet) to a list of RGB triples.
+For example, `{"*":[[0,255,255]]}` requests cyan on all compatible Dots.
+An empty object clears private requests. No speaker names, message IDs or
+text are needed. The service is separate from the household Info switch.
+
+Supernotify refreshes on inbox changes, service registration and every
+40 seconds. The controller expires stale requests after 120 seconds.
+Private pulses are silent. Colors rotate every four seconds at Info priority
+on each selected Dot. Equal-priority household Info joins the rotation.
+Higher-priority requests take precedence. The indicator disappears when
+the last pending personal copy leaves the inbox or is snoozed. Reading
+clears only messages configured with clear_on_read.
+
+The live test verified seven private pulse commands, an unchanged household
+switch and seven clear commands after a test acknowledgment. Controller
+logs verify dispatch, not physical LED output. No test item remains pending.

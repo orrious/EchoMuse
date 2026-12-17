@@ -205,6 +205,29 @@ def pulse_pcm(period_ms, level):
     return np.rint(3600 * level / 100 * envelope * wave).astype("<i2").tobytes()
 
 
+def private_snapshot(payload):
+    """Only explicit MAC addresses or '*' and RGB values cross ESPHome."""
+    import re
+
+    if len(payload) > 8192:
+        raise ValueError("Oversized indicator set")
+    rows = json.loads(payload)
+    if not isinstance(rows, dict):
+        raise ValueError("Invalid destinations")
+    result = {}
+    for target, palette in rows.items():
+        if target != "*" and not re.fullmatch(r"[a-f0-9]{12}", target):
+            raise ValueError("Invalid destination")
+        if not isinstance(palette, list) or not 1 <= len(palette) <= 64:
+            raise ValueError("Invalid palette")
+        for rgb in palette:
+            if (not isinstance(rgb, list) or len(rgb) != 3 or not any(rgb)
+                    or any(type(n) is not int or not 0 <= n <= 255 for n in rgb)):
+                raise ValueError("Invalid indicator color")
+        result[target] = [tuple(rgb) for rgb in palette]
+    return result
+
+
 class Ring:
     def __init__(self, server, devices):
         self.server = server
@@ -214,10 +237,34 @@ class Ring:
         self.delay = 1
         self.broadcast = False
         self.broadcast_style = None
+        self.private_colors = ()
+        self.private_start = 0
         self.enabled = False
         self.task = None
         self.wake = asyncio.Event()
         self.test_config = self.test_id = self.test_timer = None
+
+    def set_private(self, snapshot):
+        mac = self.server.mac_address.replace(":", "").lower()
+        colors = tuple(dict.fromkeys([*snapshot.get("*", ()), *snapshot.get(mac, ())]))
+        if colors != self.private_colors:
+            self.private_colors = colors
+            self.private_start = asyncio.get_running_loop().time()
+            self.kick()
+
+    def private_color(self, now, data, style):
+        if not self.private_colors or self.test_config:
+            return None
+        palette = self.private_colors
+        if self.enabled or self.broadcast:
+            rank = data["phases"][INFO]["priority"]
+            if data["phases"][style]["priority"] > rank or now < self.arrival_until:
+                return None
+            if data["phases"][style]["priority"] == rank:
+                palette = (*palette, None)
+        elapsed = now - self.private_start
+        self.delay = min(self.delay, 4 - elapsed % 4)
+        return palette[int(elapsed // 4) % len(palette)]
 
     def start_test(self, style, audible, draft=None, phase="both"):
         from uuid import uuid4
@@ -302,7 +349,7 @@ class Ring:
                 await self.refresh()
             except Exception:
                 LOG.exception("Notification ring write failed on %s", self.server.device_id)
-            if not (self.enabled or self.broadcast or self.test_config) and not self.wake.is_set():
+            if not (self.enabled or self.broadcast or self.private_colors or self.test_config) and not self.wake.is_set():
                 return
             try:
                 await asyncio.wait_for(self.wake.wait(), max(.02, started + self.delay - asyncio.get_running_loop().time()))
@@ -317,7 +364,7 @@ class Ring:
             return
         owner, until = getattr(device, "notification_frame", (None, 0))
         data = (self.test_config or preferences).data
-        if not (data["enabled"] and (self.enabled or self.broadcast or self.test_config)) or self.server.mic_muted:
+        if not (data["enabled"] and (self.enabled or self.broadcast or self.private_colors or self.test_config)) or self.server.mic_muted:
             self.arrival_until = 0
             if owner is not None:
                 await self.send_frame(device, None, {"pattern": "off"}, 0)
@@ -325,6 +372,13 @@ class Ring:
         if device.is_busy() or device.timer_alarm_ringing:
             return
         style = self.broadcast_style or data["style"]
+        color = self.private_color(now, data, style)
+        if color:
+            frame = ("pending", "private", "private", "pulse", color, 4000)
+            if owner != frame or now >= until:
+                await self.send_frame(device, frame, dict(pattern="pulse", colors=[list(color)],
+                                                          periodMs=4000, ttlSec=25), now + 12)
+            return
         profile = data["phases"][style]
         arrival = now < self.arrival_until
         phase = "arrival" if arrival else "pending"
