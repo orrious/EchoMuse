@@ -281,9 +281,14 @@ class Ring:
         arrival = now < self.arrival_until
         phase = "arrival" if arrival else "pending"
         ring = profile[phase] or style
-        pattern, colors, period = (self.test_config or preferences).animation(ring)
-        if profile["brightness"] != 100:
-            colors = [[round(c * profile["brightness"] / 100) for c in rgb] for rgb in colors]
+        direct = profile.get(phase + "Ring")
+        if direct:
+            pattern, colors, period = direct["pattern"], direct["colors"], direct["periodMs"]
+        else:
+            pattern, colors, period = (self.test_config or preferences).animation(ring)
+        brightness = profile.get(phase + "Brightness", profile["brightness"])
+        if brightness != 100:
+            colors = [[round(c * brightness / 100) for c in rgb] for rgb in colors]
         frame = (phase, style, ring, pattern, colors, period)
         changed = owner != frame
         cycle = period / 1000 if pattern == "pulse" else 4
@@ -381,6 +386,30 @@ class Preferences:
                 and all(r > 0 and max(g,b) <= r * .15 for r,g,b in spec["colors"]))
 
     @staticmethod
+    def validate_ring(spec):
+        if not isinstance(spec, dict) or spec.get("pattern") not in ("solid", "pulse", "spin", "rotate", "flash"):
+            raise ValueError("Choose solid, pulse, spin, rotate or flash.")
+        colors = spec.get("colors")
+        if not isinstance(colors, list) or not 1 <= len(colors) <= 12 or any(
+            not isinstance(c, list) or len(c) != 3 or
+            any(type(x) is not int or not 0 <= x <= 255 for x in c) for c in colors
+        ):
+            raise ValueError("Use 1–12 RGB colors with channels from 0 to 255.")
+        period = spec.get("periodMs")
+        pattern = spec["pattern"]
+        if Preferences.steady_red(spec):
+            raise ValueError("Steady red is reserved for mute. Choose Flash instead.")
+        if pattern == "flash" and (type(period) is not int or not 800 <= period <= 1800):
+            raise ValueError("Use an 800–1800 ms flash cycle.")
+        if pattern == "spin" and len(colors) != 2:
+            raise ValueError("Spin needs a head and a trail color.")
+        if pattern == "solid":
+            period = 0
+        elif type(period) is not int or not (400 if pattern == "pulse" else 50) <= period <= 10000:
+            raise ValueError("Use 400–10000 ms for pulses or 50–10000 ms per rotation step.")
+        return dict(pattern=pattern, colors=colors, periodMs=period)
+
+    @staticmethod
     def validate(data):
         import re
 
@@ -399,27 +428,7 @@ class Preferences:
                     or name.strip() != name or (name.casefold() in names and name not in overrides)):
                 raise ValueError("Use a unique style name of 1–40 characters.")
             names.add(name.casefold())
-            if not isinstance(spec, dict) or spec.get("pattern") not in ("solid", "pulse", "spin", "rotate", "flash"):
-                raise ValueError("Choose solid, pulse, spin, rotate or flash.")
-            colors = spec.get("colors")
-            if not isinstance(colors, list) or not 1 <= len(colors) <= 12 or any(
-                not isinstance(c, list) or len(c) != 3 or
-                any(type(x) is not int or not 0 <= x <= 255 for x in c) for c in colors
-            ):
-                raise ValueError("Use 1–12 RGB colors with channels from 0 to 255.")
-            period = spec.get("periodMs")
-            pattern = spec["pattern"]
-            if Preferences.steady_red(spec):
-                raise ValueError("Steady red is reserved for mute. Choose Flash instead.")
-            if pattern == "flash" and (type(period) is not int or not 800 <= period <= 1800):
-                raise ValueError("Use an 800–1800 ms flash cycle.")
-            if pattern == "spin" and len(colors) != 2:
-                raise ValueError("Spin needs a head and a trail color.")
-            if pattern == "solid":
-                period = 0
-            elif type(period) is not int or not (400 if pattern == "pulse" else 50) <= period <= 10000:
-                raise ValueError("Use 400–10000 ms for pulses or 50–10000 ms per rotation step.")
-            clean[name] = dict(pattern=pattern, colors=colors, periodMs=period)
+            clean[name] = Preferences.validate_ring(spec)
         if custom.keys() & PRESETS.keys():
             raise ValueError("Use a unique custom style name.")
         overrides = {name: clean.pop(name) for name in overrides}
@@ -481,6 +490,17 @@ class Preferences:
                 raise ValueError("Choose existing rings for both phases.")
             profiles[key] = dict(arrival=arrival, pending=pending, pendingSound=sound, level=level,
                                  arrivalLevel=arrival_level, brightness=brightness)
+            for phase in ("arrival", "pending"):
+                field = phase + "Ring"
+                if field in item:
+                    profiles[key][field] = Preferences.validate_ring(item[field])
+                    profiles[key][phase] = ""
+                field = phase + "Brightness"
+                if field in item:
+                    value = item[field]
+                    if type(value) is not int or not 1 <= value <= 100:
+                        raise ValueError("Choose brightness from 1 to 100%.")
+                    profiles[key][field] = value
         return dict(enabled=data["enabled"], style=style, custom=clean, phases=profiles,
                     audible=audible, sounds=choices, overrides=overrides, labels=display)
 

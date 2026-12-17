@@ -110,10 +110,11 @@ data:
 
 ## Arrival and pending cues
 
-In Settings → Notifications, select a style, then choose a ring and sound
-for each phase. Use this style follows the selected pattern. Ring references
-use only the animation, so they cannot trigger chains of other profiles.
-Import referenced custom rings before importing a profile that uses them.
+Select Edit pattern under Settings → Notifications. Each phase has its own
+ring colors, motion, speed, brightness, sound and volume. Speed is displayed
+as seconds per cycle or full rotation. Steady rings have no speed control.
+Saving or exporting a pattern captures the actual settings of both phases.
+Older patterns that use ring references are resolved when opened.
 
 - Arrival plays once when the switch turns on and lasts 1.5 seconds.
 - Pending repeats until cleared. Gentle pulse follows the bright half of each
@@ -156,8 +157,7 @@ itself still changes the household default.
 Select a built-in or custom pattern and choose Edit pattern. Change its name,
 animation, palette, timing, brightness, and each phase's sound and volume.
 Volume scales the cue relative to the Dot's playback volume. Zero silences
-that phase. A phase set to Use this style follows your edited colors. A
-phase that points to another ring uses that ring's animation and colors.
+that phase. Changes to one phase leave the other phase intact.
 
 Preview on a Dot or in the browser before saving. Save changes updates the
 existing pattern. Cancel discards the draft. Restore default resets one

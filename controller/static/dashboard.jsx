@@ -11043,7 +11043,9 @@ function NotificationSettings({devices}) {
   const label = key => cfg.labels?.[key] || key;
   const keys = [...Object.keys(cfg.presets),...Object.keys(cfg.custom)];
   function draftConfig() {
-    const {name,sound:cue,profile:phases,original,...style}=edit;
+    const {name,sound:cue,original}=edit;
+    const phases=standaloneProfile();
+    const style=phases.pendingRing;
     let key=original || name.trim();
     if (!original && (!/^[a-zA-Z0-9_][a-zA-Z0-9_ .-]{0,39}$/.test(key) || keys.some(k=>k.toLowerCase()===key.toLowerCase()))) {
       key='Pattern '+Math.random().toString(36).slice(2,12);
@@ -11062,6 +11064,17 @@ function NotificationSettings({devices}) {
   }
   const sound = edit ? edit.sound : cfg.sounds[cfg.style];
   const profile = edit ? edit.profile : cfg.phases[cfg.style];
+  function ringFor(part) {
+    if (profile[part+'Ring']) return profile[part+'Ring'];
+    const key=profile[part];
+    const choice=key?(cfg.overrides?.[key]||cfg.presets[key]||cfg.custom[key]):base;
+    return Array.isArray(choice)?{pattern:choice[0],colors:choice[1],periodMs:choice[2]}:choice;
+  }
+  function brightnessFor(part) {return profile[part+'Brightness']??profile.brightness??100;}
+  function standaloneProfile() {
+    return {...profile,arrival:'',pending:'',arrivalRing:ringFor('arrival'),pendingRing:ringFor('pending'),
+      arrivalBrightness:brightnessFor('arrival'),pendingBrightness:brightnessFor('pending')};
+  }
   function setPhase(change) {
     stopPreview(); setPreviewRing(null);
     const next = {...profile,...change};
@@ -11098,9 +11111,7 @@ function NotificationSettings({devices}) {
       for (const part of ['arrival','pending']) {
         if (phase!=='both' && part!==phase) continue;
         const pending=part==='pending';
-        const key=profile[part];
-        const choice=(!key || key===edit?.original)?spec:(cfg.overrides?.[key]||cfg.presets[key]||cfg.custom[key]);
-        const ring=Array.isArray(choice)?{pattern:choice[0],colors:choice[1],periodMs:choice[2]}:choice;
+        const ring=ringFor(part);
         const cue=pending?profile.pendingSound:sound;
         const sync=pending && ring.pattern==='pulse' && cue==='Gentle pulse';
         let buffer=null;
@@ -11141,7 +11152,7 @@ function NotificationSettings({devices}) {
       const draw=()=>{
         if(preview.current!==current)return;
         const elapsed=Math.max(0,ctx.currentTime-start);
-        const {ring,offset}=segments.length===2&&elapsed>=1.5?segments[1]:segments[0];
+        const {ring,offset,pending}=segments.length===2&&elapsed>=1.5?segments[1]:segments[0];
         const {pattern,colors,periodMs}=ring;
         const pos=(elapsed-offset)*1000/Math.max(50,periodMs||1000);
         const reduced=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -11152,7 +11163,7 @@ function NotificationSettings({devices}) {
           return colors[(pattern==='rotate'?n:i)%colors.length];
         });
         const fade=!reduced && (pattern==='pulse'||pattern==='flash');
-        setPreviewRing({colors:pixels,opacity:fade ? .15+.85*Math.sin(Math.PI*pos)**2:1});
+        setPreviewRing({colors:pixels,brightness:brightnessFor(pending?'pending':'arrival'),opacity:fade ? .15+.85*Math.sin(Math.PI*pos)**2:1});
         current.frame=requestAnimationFrame(draw);
       };
       draw();
@@ -11160,8 +11171,9 @@ function NotificationSettings({devices}) {
     finally {setSending(false);}
   }
   const selected = cfg.presets[cfg.style];
-  const spec = edit || cfg.overrides?.[cfg.style] || (Array.isArray(selected)
+  const base = edit ? {pattern:edit.pattern,colors:edit.colors,periodMs:edit.periodMs} : cfg.overrides?.[cfg.style] || (Array.isArray(selected)
     ? {pattern:selected[0], colors:selected[1], periodMs:selected[2]} : cfg.custom[cfg.style]);
+  const spec = ringFor('pending');
   const field = {padding:'9px 12px', maxWidth:'100%', minWidth:0, color:'var(--text)', background:'var(--card)', border:'1px solid var(--border-hard)', borderRadius:8};
   const row = {display:'flex', alignItems:'center', flexWrap:'wrap', gap:12};
   const hex = rgb => '#' + rgb.map(n=>n.toString(16).padStart(2,'0')).join('');
@@ -11187,6 +11199,13 @@ function NotificationSettings({devices}) {
       if (!profile || !Object.hasOwn(cfg.chimes,profile.pendingSound) || !(Number.isInteger(profile.level)&&profile.level>=0&&profile.level<=100) ||
           ![profile.arrival,profile.pending].every(n=>n==='' || Object.hasOwn(cfg.presets,n) || Object.hasOwn(cfg.custom,n)))
         throw Error('Check the phase settings and import referenced rings first.');
+      for (const part of ['arrival','pending']) {
+        const r=profile[part+'Ring'];
+        if(r!==undefined && (!r || !['solid','pulse','flash','spin','rotate'].includes(r.pattern) ||
+          !Number.isInteger(r.periodMs) || !Array.isArray(r.colors) || !r.colors.length || r.colors.length>12 ||
+          !r.colors.every(c=>Array.isArray(c)&&c.length===3&&c.every(v=>Number.isInteger(v)&&v>=0&&v<=255))))
+          throw Error('Invalid '+part+' ring.');
+      }
       setEdit({name,pattern,colors,periodMs,sound,profile}); setNote('Review the imported style, then save.');
     } catch(e) { fail(e); }
   }
@@ -11203,7 +11222,7 @@ function NotificationSettings({devices}) {
     <div style={{...row,background:'var(--card)',padding:18,borderRadius:16,gap:22}}>
       <div style={{background:'#171b22',borderRadius:'50%',padding:8}}>
         <svg className="em-ring-example" width="106" height="106" viewBox="0 0 100 100" aria-label="Ring preview"
-          style={{display:'block',filter:'brightness('+ (profile.brightness??100)+'%)',opacity:previewRing?.opacity,animation:previewRing?'none':rotating?'emRingRotate '+(Math.max(50,Math.min(10000,spec.periodMs))*12)+'ms steps(12) infinite':(spec.pattern==='flash'||spec.pattern==='pulse')?'emRingPulse '+duration+'ms ease-in-out infinite':'none'}}>
+          style={{display:'block',filter:'brightness('+ (previewRing?.brightness??brightnessFor('pending'))+'%)',opacity:previewRing?.opacity,animation:previewRing?'none':rotating?'emRingRotate '+(Math.max(50,Math.min(10000,spec.periodMs))*12)+'ms steps(12) infinite':(spec.pattern==='flash'||spec.pattern==='pulse')?'emRingPulse '+duration+'ms ease-in-out infinite':'none'}}>
           {Array.from({length:12},(_,i)=><circle key={i} cx="50" cy="9" r="6" transform={'rotate('+i*30+' 50 50)'}
             fill={previewRing?previewHex(previewRing.colors[i%previewRing.colors.length]):spec.pattern==='spin' && i!==0 && i!==11?'#343944':previewHex(spec.colors[i%spec.colors.length])}/>)}
         </svg>
@@ -11223,7 +11242,7 @@ function NotificationSettings({devices}) {
           </label>
         </div>
         <div style={row}>
-          {!edit && <Pill small accent disabled={locked} onClick={()=>{setEdit({...spec,original:cfg.style,name:label(cfg.style),sound,profile});setNote('');}}>Edit pattern</Pill>}
+          {!edit && <Pill small accent disabled={locked} onClick={()=>{setEdit({...spec,original:cfg.style,name:label(cfg.style),sound,profile:standaloneProfile()});setNote('');}}>Edit pattern</Pill>}
           <Pill small accent={!running} danger={!!running} disabled={sending||(!running&&(busy||unavailable))} onClick={()=>runPreview()}>
             {running?'Stop preview · '+seconds+'s':'Preview pattern'}
           </Pill>
@@ -11232,60 +11251,79 @@ function NotificationSettings({devices}) {
         <div style={{color:'var(--muted)',fontSize:13}}>Home Assistant uses this pattern for controller broadcasts. Use Critical red flash for urgent alerts. Steady red is reserved for microphone mute.</div>
       </div>
     </div>
-    {edit && <div style={{display:'grid',gap:14}}>
-      <div style={row}>
-        <label>Pattern name <input disabled={locked} style={field} placeholder="Pattern name" aria-label="Pattern name" maxLength={40} value={edit.name} onChange={e=>setEdit({...edit,name:e.target.value})}/></label>
-        <select disabled={locked} aria-label="Animation" style={field} value={edit.pattern} onChange={e=>{
-          const pattern=e.target.value;
-          setEdit({...edit,pattern,periodMs:pattern==='flash'?1000:pattern==='pulse'?3000:pattern==='solid'?0:120,
-            colors:pattern==='spin'?[edit.colors[0],edit.colors[1]||[20,20,20]]:edit.colors});
-        }}>{['solid','pulse','spin','rotate','flash'].map(p=><option key={p} value={p}>{p[0].toUpperCase()+p.slice(1)}</option>)}</select>
-        {edit.pattern!=='solid' && <label>{rotating?'Step':'Cycle'} (ms) <input style={{...field,width:90}} type="number" min={edit.pattern==='flash'?800:rotating?50:400} max={edit.pattern==='flash'?1800:10000} disabled={locked} value={edit.periodMs} onChange={e=>setEdit({...edit,periodMs:Number(e.target.value)})}/></label>}
-      </div>
-      <div style={row}>{edit.colors.map((c,i)=><input key={i} disabled={locked} type="color" aria-label={'Color '+(i+1)} value={hex(c)} onChange={e=>{
-        const colors=[...edit.colors]; colors[i]=e.target.value.slice(1).match(/../g).map(s=>parseInt(s,16));setEdit({...edit,colors});
-      }}/>)}
-      {edit.pattern!=='spin' && <>
-        <Pill small disabled={locked||edit.colors.length>=12} onClick={()=>setEdit({...edit,colors:[...edit.colors,[25,100,170]]})}>Add color</Pill>
-        <Pill small disabled={locked||edit.colors.length===1} onClick={()=>setEdit({...edit,colors:edit.colors.slice(0,-1)})}>Remove last</Pill>
-      </>}</div>
-      <label>Ring brightness · {profile.brightness??100}%
-        <input type="range" style={{width:'100%'}} min={1} max={100} disabled={locked} value={profile.brightness??100}
-          onChange={e=>setPhase({brightness:Number(e.target.value)})}/>
-      </label>
-      {edit.original && edit.name.trim()!==label(edit.original) && <div>Renaming updates Home Assistant pickers. Check automations that use the old name.</div>}
+    {edit && <div style={row}>
+      <label>Pattern name <input disabled={locked} style={field} placeholder="Pattern name" aria-label="Pattern name" maxLength={40} value={edit.name} onChange={e=>setEdit({...edit,name:e.target.value})}/></label>
+      {edit.original && edit.name.trim()!==label(edit.original) && <small>Check Home Assistant automations that use the old name.</small>}
     </div>}
-    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(245px,1fr))',gap:14}}>
+    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,280px),1fr))',gap:14}}>
       {['arrival','pending'].map(phase=>{
         const pending = phase==='pending';
-        const cue = pending ? profile.pendingSound : sound;
         const title = pending ? 'Pending' : 'Arrival';
-        return <div key={phase} style={{display:'grid',gap:10,alignContent:'start',padding:16,background:'var(--card)',borderRadius:14}}>
-          <SectionLabel>{title}</SectionLabel>
+        const cue = pending ? profile.pendingSound : sound;
+        const ring = ringFor(phase);
+        const {colors,pattern,periodMs}=ring;
+        const brightness=brightnessFor(phase);
+        const volume=pending?profile.level:(profile.arrivalLevel??100);
+        const spin=pattern==='spin', moving=spin||pattern==='rotate';
+        const min=pattern==='flash'?800:moving?50:400;
+        const max=pattern==='flash'?1800:10000;
+        const motions={solid:'Steady',pulse:'Pulse',flash:'Flash',spin:'Spin',rotate:'Rotate'};
+        const change = changes=>setPhase({[phase+'Ring']:{...ring,...changes}});
+        const speed = (periodMs*(moving?12:1)/1000).toFixed(3).replace(/\.?0+$/,'');
+        const section={fontSize:12,fontWeight:600,letterSpacing:1,color:'var(--muted)',textTransform:'uppercase'};
+        const input={...field,width:'100%',marginTop:4,boxSizing:'border-box'};
+        return <div key={phase} style={{display:'grid',gap:12,alignContent:'start',padding:16,background:'var(--card)',borderRadius:14,minWidth:0}}>
+          <div style={{...row,justifyContent:'space-between'}}>
+            <strong>{title}</strong>
+            <Pill small disabled={locked||unavailable} onClick={()=>runPreview(phase)}>Preview {phase}</Pill>
+          </div>
           <div style={{fontSize:13,color:'var(--muted)'}}>{pending?'Repeats until cleared':'Plays once for 1.5 seconds'}</div>
-          <label>Ring <select aria-label={title+' ring'} style={{...field,width:'100%'}} disabled={locked} value={profile[phase]}
-            onChange={e=>setPhase({[phase]:e.target.value})}>
-            <option value="">Use this style</option>
-            {keys.map(n=><option key={n} value={n}>{label(n)}</option>)}
-          </select></label>
-          <label>Sound <select aria-label={title+' sound'} style={{...field,width:'100%'}} disabled={locked} value={cue}
-            onChange={e=>pending ? setPhase({pendingSound:e.target.value}) : edit ? setEdit({...edit,sound:e.target.value}) : save({sounds:{...cfg.sounds,[cfg.style]:e.target.value}})}>
-            {Object.keys(cfg.chimes).map(n=><option key={n}>{n}</option>)}
-          </select></label>
-          <label>{title} volume · {pending?profile.level:(profile.arrivalLevel??100)}%
-            {edit && <input type="range" aria-label={title+' volume'} style={{width:'100%'}} min={0} max={100} disabled={locked||cue==='Silent'}
-              value={pending?profile.level:(profile.arrivalLevel??100)}
-              onChange={e=>setPhase({[pending?'level':'arrivalLevel']:Number(e.target.value)})}/>}
+          <div style={section}>Ring</div>
+          <div style={{...row,gap:8}}>
+            <span>{colors.length===1?'Color':'Colors'}</span>
+            {colors.map((c,i)=>edit ? <input key={i} disabled={locked} type="color" aria-label={title+' color '+(i+1)} title={spin?(i?'Trail':'Head'):hex(c)}
+              style={{width:34,height:30,padding:1,borderRadius:6,cursor:'pointer'}} value={previewHex(c)}
+              onChange={e=>{const next=[...colors]; next[i]=e.target.value.toLowerCase()==="#ffff00"?[145,75,0]:e.target.value.slice(1).match(/../g).map(v=>parseInt(v,16));change({colors:next});}}/> :
+              <span key={i} title={hex(c)} style={{width:20,height:20,borderRadius:'50%',background:previewHex(c),border:'1px solid var(--border-hard)'}}/>)}
+            {edit && !spin && <>
+              <Pill small disabled={locked||colors.length>=12} onClick={()=>change({colors:[...colors,[25,100,170]]})}>Add color</Pill>
+              {colors.length>1 && <Pill small disabled={locked} onClick={()=>change({colors:colors.slice(0,-1)})}>Remove last</Pill>}
+            </>}
+          </div>
+          {edit?<label>Motion<select aria-label={title+' motion'} style={input} disabled={locked} value={pattern} onChange={e=>{
+            const motion=e.target.value;
+            let palette=colors;
+            if(motion==='spin') palette=[colors[0],colors[1]||colors[0].map(v=>Math.round(v*.25))];
+            if(motion==='rotate' && colors.length===1) palette=[colors[0],...Array(11).fill([0,0,0])];
+            change({pattern:motion,colors:palette,periodMs:{solid:0,pulse:4000,flash:1000,spin:100,rotate:100}[motion]});
+          }}>{Object.entries(motions).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>:
+            <div>Motion · {motions[pattern]}</div>}
+          {pattern!=='solid' && <label>Speed · {speed} s per {moving?'rotation':'cycle'}
+            {edit && <><input aria-label={title+' speed'} style={{width:'100%'}} type="range" min={min} max={max} step={1} disabled={locked}
+              value={min+max-periodMs} onChange={e=>change({periodMs:min+max-Number(e.target.value)})}/>
+              <div style={{display:'flex',justifyContent:'space-between',fontSize:12,color:'var(--muted)'}}><span>Slower</span><span>Faster</span></div></>}
+          </label>}
+          <label>Brightness · {brightness}%
+            {edit && <input aria-label={title+' brightness'} type="range" style={{width:'100%'}} min={1} max={100} disabled={locked} value={brightness}
+              onChange={e=>setPhase({[phase+'Brightness']:Number(e.target.value)})}/>}
           </label>
-          <Pill small disabled={locked||unavailable} onClick={()=>runPreview(phase)}>Preview {phase}</Pill>
+          <div style={{...section,borderTop:'1px solid var(--border)',paddingTop:12}}>Sound</div>
+          {edit?<select aria-label={title+' sound'} style={input} disabled={locked} value={cue}
+            onChange={e=>pending?setPhase({pendingSound:e.target.value}):setEdit({...edit,sound:e.target.value})}>
+            {Object.keys(cfg.chimes).map(n=><option key={n}>{n}</option>)}
+          </select>:<div>{cue}</div>}
+          <label>Volume · {cue==='Silent'?'Off':volume+'%'}
+            {edit && <input type="range" aria-label={title+' volume'} style={{width:'100%'}} min={0} max={100} disabled={locked||cue==='Silent'}
+              value={volume} onChange={e=>setPhase({[pending?'level':'arrivalLevel']:Number(e.target.value)})}/>}
+          </label>
         </div>;
       })}
     </div>
     {!edit ? <div style={row}>
-      <Pill accent disabled={locked} onClick={()=>{setEdit({...spec,name:'',sound,profile});setNote('');}}>Create style</Pill>
+      <Pill accent disabled={locked} onClick={()=>{setEdit({...spec,name:'',sound,profile:standaloneProfile()});setNote('');}}>Create style</Pill>
       <label style={{cursor:'pointer',textDecoration:'underline'}}>Import JSON<input type="file" accept=".json,application/json" hidden disabled={locked}
         onChange={e=>{readFile(e.target.files[0]);e.target.value='';}}/></label>
-      <a style={{color:'var(--text)'}} download={label(cfg.style)+'.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({name:label(cfg.style),...spec,sound,profile},null,2))}>Export style</a>
+      <a style={{color:'var(--text)'}} download={label(cfg.style)+'.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({name:label(cfg.style),...spec,sound,profile:standaloneProfile()},null,2))}>Export style</a>
       {Array.isArray(selected) && <Pill disabled={locked} onClick={restore}>Restore default</Pill>}
       {!Array.isArray(selected) && <Pill danger disabled={locked} onClick={()=>{
         if (!window.confirm('Delete '+label(cfg.style)+' and restore the yellow pulse?')) return;

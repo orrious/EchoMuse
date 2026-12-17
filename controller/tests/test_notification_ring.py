@@ -213,6 +213,28 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(peaks[:5], sorted(peaks[:5]))
             self.assertEqual(peaks[5:], sorted(peaks[5:], reverse=True))
 
+    async def test_independent_phase_rings(self):
+        from em_notification import Preferences
+        prefs = Preferences()
+        key = "Yellow slow pulse"
+        phase = dict(arrivalRing=dict(pattern="spin", colors=[[20,80,160],[10,20,30]],periodMs=90),
+                     pendingRing=dict(pattern="pulse", colors=[[60,180,100]],periodMs=2700),
+                     arrivalBrightness=50, pendingBrightness=25, arrivalLevel=32, level=9)
+        prefs.data = prefs.validate(dict(prefs.data, phases={key:phase}))
+        self.ring.test_config = prefs
+        self.ring.arm_cue()
+        await self.ring.refresh()
+        self.assertEqual(json.loads(self.send.call_args.args[0])["anim"],
+                         dict(pattern="spin",colors=[[10,40,80],[5,10,15]],periodMs=90,ttlSec=25))
+        self.ring.arrival_until = 0
+        await self.ring.refresh()
+        self.assertEqual(json.loads(self.send.call_args.args[0])["anim"],
+                         dict(pattern="pulse",colors=[[15,45,25]],periodMs=2700,ttlSec=25))
+        self.assertEqual(prefs.validate(prefs.data), prefs.data)
+        phase["arrivalRing"] = dict(pattern="solid", colors=[[255,0,0]],periodMs=0)
+        with self.assertRaisesRegex(ValueError, "reserved"):
+            prefs.validate(dict(prefs.data, phases={key:phase}))
+
     async def test_chime_library(self):
         import em_notification as n
         self.assertEqual(set(n.DEFAULT_CHIMES), set(n.PRESETS))
