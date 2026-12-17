@@ -82,6 +82,69 @@ CHIMES.update({key: [] for key in CLASSIC})
 DEFAULT_CHIMES["Yellow slow pulse"] = "Echo 01 · Classic"
 
 
+INFO = "Yellow slow pulse"
+# Internal keys stay fixed across display-name edits. The separator is
+# outside the custom key alphabet, so installs can keep existing names.
+CATEGORIES = {
+    INFO: ("Info", 20, 0),
+    "Category · Reminder": ("Reminder", 50, 0),
+    "Category · Success": ("Success", 10, 10),
+    "Category · Personal": ("Personal", 40, 0),
+    "Category · Warning": ("Warning", 80, 0),
+    CRITICAL: ("Critical", 100, 0),
+    "Category · Attention": ("Attention", 60, 60),
+}
+PRESETS.update({
+    "Category · Reminder": ("pulse", [[0, 35, 180]], 4000),
+    "Category · Success": ("pulse", [[0, 130, 5]], 1800),
+    "Category · Personal": ("pulse", [[95, 0, 135]], 4000),
+    "Category · Warning": ("pulse", [[180, 34, 0]], 1800),
+    "Category · Attention": ("pulse", [[0, 130, 155]], 1800),
+})
+CHIMES.update({
+    "Soft double": [523, 523],
+    "Warning double": [880, 659, 880, 659],
+    "Attention double": [659, 988, 659, 988],
+    "Alarm": [740, 988, 740, 988],
+})
+DEFAULT_CHIMES.update({
+    "Category · Reminder": "Soft double",
+    "Category · Success": "Rising third",
+    "Category · Personal": "Ripple",
+    "Category · Warning": "Warning double",
+    "Category · Attention": "Attention double",
+    CRITICAL: "Alarm",
+})
+
+
+class ActiveNotifications:
+    """Local switch requests. Ties favor the oldest still-active request."""
+
+    def __init__(self, path):
+        self.path = path
+        self.requests = {}
+
+    def load(self, available, now):
+        if self.path.exists():
+            saved = json.loads(self.path.read_text())
+            self.requests = {k: t for k, t in saved.items()
+                             if k in available and (not t or t > now)}
+
+    def update(self, requests):
+        if list(requests.items()) == list(self.requests.items()):
+            return
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(requests))
+        tmp.replace(self.path)
+        self.requests = requests
+
+    def winner(self, data, manual):
+        candidates = list(self.requests)
+        if manual:
+            candidates.append(data["style"])
+        return max(candidates, key=lambda k: data["phases"][k]["priority"], default=None)
+
+
 def classic_pcm(name):
     import numpy as np
     duration, voices = CLASSIC[name]
@@ -150,6 +213,7 @@ class Ring:
         self.arrival_until = self.next_cue = 0
         self.delay = 1
         self.broadcast = False
+        self.broadcast_style = None
         self.enabled = False
         self.task = None
         self.wake = asyncio.Event()
@@ -207,8 +271,9 @@ class Ring:
         self.arrival_until = asyncio.get_running_loop().time() + 1.5 if data["enabled"] else 0
         self.cue_pending = data["enabled"] and data["audible"]
 
-    def set_broadcast(self, enabled, *, announce=True):
-        if enabled != self.broadcast:
+    def set_broadcast(self, enabled, *, announce=True, style=None):
+        if enabled != self.broadcast or style != self.broadcast_style:
+            self.broadcast_style = style
             if enabled:
                 self.stop_test()
             if enabled and announce:
@@ -259,7 +324,7 @@ class Ring:
             return
         if device.is_busy() or device.timer_alarm_ringing:
             return
-        style = data["style"]
+        style = self.broadcast_style or data["style"]
         profile = data["phases"][style]
         arrival = now < self.arrival_until
         phase = "arrival" if arrival else "pending"
@@ -361,6 +426,19 @@ class Preferences:
             for spec in saved.get("custom", {}).values():
                 if self.steady_red(spec):
                     spec.update(pattern="flash", periodMs=1000)
+            # Upgrade the original factory cues once. Respect edited sounds.
+            for key in (INFO, CRITICAL):
+                item = saved.get("phases", {}).get(key, {})
+                if "priority" in item:
+                    continue
+                if key == INFO:
+                    item["level"] = 1
+                else:
+                    if saved.get("sounds", {}).get(key) == "Low double":
+                        saved["sounds"][key] = "Alarm"
+                    if item.get("pendingSound") == "Gentle pulse":
+                        item["pendingSound"] = "Alarm"
+                        item["level"] = 40
             self.data = self.validate(saved)
 
     @staticmethod
@@ -407,7 +485,7 @@ class Preferences:
         names = {name.casefold() for name in PRESETS}
         clean = {}
         for name, spec in {**custom, **overrides}.items():
-            if (not isinstance(name, str) or not re.fullmatch(r"[\w][\w .-]{0,39}", name)
+            if (not isinstance(name, str) or name not in overrides and not re.fullmatch(r"[\w][\w .-]{0,39}", name)
                     or name.strip() != name or (name.casefold() in names and name not in overrides)):
                 raise ValueError("Use a unique notification name of 1–40 characters.")
             names.add(name.casefold())
@@ -441,7 +519,11 @@ class Preferences:
         display = {}
         reserved = {key.casefold(): key for key in choices}
         for key in choices:
-            label = labels.get(key, key)
+            preferred = CATEGORIES.get(key, (key,))[0]
+            if any(isinstance(v, str) and v.casefold() == preferred.casefold()
+                   for k, v in labels.items() if k != key) or preferred.casefold() in reserved and reserved[preferred.casefold()] != key:
+                preferred = key
+            label = labels.get(key, preferred)
             if (not isinstance(label, str) or not 1 <= len(label.strip()) <= 40
                     or not label.isprintable() or label != label.strip()
                     or reserved.get(label.casefold(), key) != key
@@ -463,8 +545,17 @@ class Preferences:
                 arrival = CRITICAL
             if pending == "Red steady":
                 pending = CRITICAL
-            sound = item.get("pendingSound", "Gentle pulse")
-            level = item.get("level", 10)
+            _, priority, timeout = CATEGORIES.get(key, (key, 20, 0))
+            priority = item.get("priority", priority)
+            timeout = item.get("autoClear", timeout)
+            if type(priority) is not int or not 0 <= priority <= 100:
+                raise ValueError("Choose a priority from 0 to 100.")
+            if type(timeout) is not int or not 0 <= timeout <= 86400:
+                raise ValueError("Choose 0 to 86400 seconds for auto-clear.")
+            default_sound = "Alarm" if key == CRITICAL else (
+                "Silent" if key in CATEGORIES and key != INFO else "Gentle pulse")
+            sound = item.get("pendingSound", default_sound)
+            level = item.get("level", 1 if key == INFO else 40 if key == CRITICAL else 10)
             arrival_level = item.get("arrivalLevel", 100)
             brightness = item.get("brightness", 100)
             if any(type(v) is not int or not 0 <= v <= 100 for v in (level, arrival_level)):
@@ -476,7 +567,8 @@ class Preferences:
             if any(not isinstance(v, str) or (v and v not in choices) for v in (arrival, pending)):
                 raise ValueError("Choose existing rings for both phases.")
             profiles[key] = dict(arrival=arrival, pending=pending, pendingSound=sound, level=level,
-                                 arrivalLevel=arrival_level, brightness=brightness)
+                                 arrivalLevel=arrival_level, brightness=brightness,
+                                 priority=priority, autoClear=timeout)
             for phase in ("arrival", "pending"):
                 field = phase + "Ring"
                 if field in item:

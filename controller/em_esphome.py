@@ -2475,9 +2475,16 @@ class ControllerProtocol(SatelliteServerProtocol):
                 key=STYLE_KEY, object_id="notification_pattern",
                 name="Notification Pattern", icon="mdi:palette",
                 options=em_notification.preferences.options())
+            for code, key in self.fleet.switches().items():
+                name = em_notification.preferences.label(key)
+                slug = em_notification.CATEGORIES[key][0].lower() if key in em_notification.CATEGORIES else f"{code:08x}"
+                yield api_pb2.ListEntitiesSwitchResponse(
+                    key=code, object_id="notification_" + slug,
+                    name="Notification " + name, icon="mdi:bell-outline")
             yield api_pb2.ListEntitiesDoneResponse()
         elif isinstance(msg, api_pb2.SubscribeStatesRequest):
             yield api_pb2.SwitchStateResponse(key=RING_KEY, state=self.fleet.enabled)
+            yield from self.fleet.switch_states()
             yield from self.settings_states()
         elif isinstance(msg, api_pb2.SelectCommandRequest) and msg.key == STYLE_KEY:
             self.fleet.select(msg.state)
@@ -2488,6 +2495,10 @@ class ControllerProtocol(SatelliteServerProtocol):
         elif isinstance(msg, api_pb2.SwitchCommandRequest) and msg.key == RING_KEY:
             self.fleet.set_enabled(msg.state)
             yield api_pb2.SwitchStateResponse(key=RING_KEY, state=self.fleet.enabled)
+        elif isinstance(msg, api_pb2.SwitchCommandRequest) and msg.key in self.fleet.switches():
+            key = self.fleet.switches()[msg.key]
+            self.fleet.activate(key, msg.state)
+            yield api_pb2.SwitchStateResponse(key=msg.key, state=key in self.fleet.active.requests)
         else:
             yield _HANDLED
 
@@ -2501,7 +2512,52 @@ class ControllerProtocol(SatelliteServerProtocol):
 class ControllerEndpoint:
     def __init__(self):
         self.client = self.listener = self.info = None
+        from pathlib import Path
         self.enabled = False
+        self.active = em_notification.ActiveNotifications(Path("data/notification-active.json"))
+        self.winner = self.timer = None
+
+    def switches(self):
+        import hashlib
+        return {int.from_bytes(hashlib.sha256(key.encode()).digest()[:4], "big") | 0x80000000: key
+                for key in em_notification.preferences.available()}
+
+    def switch_states(self):
+        for code, key in self.switches().items():
+            yield api_pb2.SwitchStateResponse(key=code, state=key in self.active.requests)
+
+    def activate(self, key, enabled):
+        requests = self.active.requests.copy()
+        if enabled:
+            timeout = em_notification.preferences.data["phases"][key]["autoClear"]
+            requests[key] = time.time() + timeout if timeout else 0
+        else:
+            requests.pop(key, None)
+        self.active.update(requests)
+        self.reconcile(arrived=key if enabled else None)
+
+    def expire(self):
+        self.reconcile()
+        if self.client:
+            self.client._send_many(list(self.switch_states()))
+
+    def reconcile(self, arrived=None):
+        prefs = em_notification.preferences
+        now = time.time()
+        available = set(prefs.available())
+        self.active.update({k: t for k, t in self.active.requests.items()
+                            if k in available and (not t or t > now)})
+        if self.timer:
+            self.timer.cancel()
+            self.timer = None
+        deadline = min(filter(bool, self.active.requests.values()), default=None)
+        if deadline:
+            self.timer = asyncio.get_running_loop().call_later(max(0, deadline - now), self.expire)
+        winner = self.active.winner(prefs.data, self.enabled)
+        if winner != self.winner:
+            self.winner = winner
+            for server in _servers.values():
+                server.ring.set_broadcast(winner is not None, style=winner, announce=winner == arrived)
 
     def selection_state(self):
         prefs = em_notification.preferences
@@ -2518,6 +2574,7 @@ class ControllerEndpoint:
         old = prefs.options()
         previous = prefs.data["style"]
         prefs.save(data)
+        self.reconcile()
         options_changed = old != prefs.options()
         for server in _servers.values():
             satellite = server.get_satellite()
@@ -2551,13 +2608,14 @@ class ControllerEndpoint:
 
     def set_enabled(self, enabled):
         self.enabled = enabled
-        for server in _servers.values():
-            server.ring.set_broadcast(enabled)
+        self.reconcile(arrived=em_notification.preferences.data["style"] if enabled else None)
 
     async def start(self, host):
         from pathlib import Path
         from uuid import uuid4
 
+        self.active.load(em_notification.preferences.available(), time.time())
+        self.reconcile()
         identity = Path("data/controller-esphome-id")
         if not identity.exists():
             identity.write_text(uuid4().hex)
@@ -2570,7 +2628,13 @@ class ControllerEndpoint:
         log.info("Controller ESPHome notifications listening on %s:%s", host, port)
 
     async def stop(self):
-        self.set_enabled(False)
+        if self.timer:
+            self.timer.cancel()
+            self.timer = None
+        self.enabled = False
+        self.winner = None
+        for server in _servers.values():
+            server.ring.set_broadcast(False)
         if self.client:
             self.client.close()
             self.client = None
@@ -2685,8 +2749,8 @@ async def _register_device_server(device_id: str, label: str | None) -> DeviceES
     if caps:
         server.set_capabilities(caps)
     _servers[device_id] = server
-    if _controller.enabled:
-        server.ring.set_broadcast(True, announce=False)
+    if _controller.winner is not None:
+        server.ring.set_broadcast(True, announce=False, style=_controller.winner)
 
     # mDNS registration — _esphomelib._tcp, one per device port,
     # same pattern as the controller's own _emcontroller._tcp service.
@@ -3071,7 +3135,7 @@ async def device_connected(
     if server._server is not None:
         log.debug(f"[esphome.{device_id[-8:]}] device_connected: port {server.port} already listening")
         return
-    server.ring.set_broadcast(_controller.enabled, announce=False)
+    server.ring.set_broadcast(_controller.winner is not None, announce=False, style=_controller.winner)
     await server.start(host)
     log.info(f"[esphome.{device_id[-8:]}] ESPHome port {server.port} up (device connected)")
 

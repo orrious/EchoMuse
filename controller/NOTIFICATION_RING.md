@@ -27,6 +27,38 @@ your home network. Add EchoMuse Controller via ESPHome discovery in HA.
 The style library and settings persist in the controller data directory.
 Use the automation below to restore outstanding household requests after restart.
 
+## Category switches
+
+Each notification has a switch on the **EchoMuse Controller** ESPHome device.
+Turn on **Notification Info** for a delivery, then **Notification Critical** for
+a failure. Both stay on. The red ring takes precedence on every compatible Dot.
+Turning off Critical resumes the pending yellow pulse without replaying its
+arrival. Turning off Info clears that request. Switching a category off does
+not acknowledge a message in another application.
+
+| Category | Priority | Ring | Arrival | Pending audio | Auto-clear |
+| --- | ---: | --- | --- | --- | --- |
+| Critical | 100 | Fading red flash | Alarm | Repeating alarm | Off |
+| Warning | 80 | Orange pulse | Warning double | Silent | Off |
+| Attention | 60 | Cyan pulse | Attention double | Silent | 60 s |
+| Reminder | 50 | Slow blue pulse | Soft double | Silent | Off |
+| Personal | 40 | Slow purple pulse | Ripple | Silent | Off |
+| Info | 20 | Slow yellow pulse | Classic | Gentle pulse at 1% | Off |
+| Success | 10 | Green pulse | Rising third | Silent | 10 s |
+
+Use **Settings → Notifications → Edit** to change priority (0–100) and
+auto-clear seconds (0 keeps the switch active). The controller saves active
+category requests across restarts. Auto-clear starts on activation, including
+time spent behind a higher priority. The oldest category wins a tie. Switching
+a category on again refreshes its timeout. Priority changes apply immediately.
+The original Notification Ring switch still uses the shared selection and
+stays on until its caller turns it off. It competes at the selected priority.
+The picker remains the default selection while category requests are active.
+
+Only EchoMuse evaluates these priorities. They do not affect delivery,
+expiration, snoozing or acknowledgment in other integrations. Use dedicated
+life-safety alarms independently of EchoMuse.
+
 ## Individual controls
 
 On a satellite supporting led_anim, open its Home Assistant device page.

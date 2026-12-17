@@ -11272,11 +11272,13 @@ function NotificationSettings({devices}) {
           {running && <span style={{lineHeight:'38px'}}>{seconds}s</span>}
         </div>
           {target && <label><input type="checkbox" checked={includeSound} disabled={locked} onChange={e=>setIncludeSound(e.target.checked)}/> Include sound</label>}
-        <small style={{color:'var(--muted)'}}>Home Assistant uses the selected notification for controller broadcasts.</small>
+        <small style={{color:'var(--muted)'}}>Priority {profile.priority??20} · {profile.autoClear?'Clears after '+profile.autoClear+' seconds':'Until cleared'}. Higher priority displays first.</small>
       </div>
     </div>
     {edit && <div style={row}>
       <label>Notification name <input disabled={locked} style={field} placeholder="Notification name" aria-label="Notification name" maxLength={40} value={edit.name} onChange={e=>setEdit({...edit,name:e.target.value})}/></label>
+      <label>Priority <input type="number" aria-label="Priority" min="0" max="100" style={{...field,width:80}} disabled={locked} value={profile.priority??20} onChange={e=>setPhase({priority:e.target.value===''?'':Number(e.target.value)})}/></label>
+      <label title="For category switches. Set to 0 to keep active until switched off.">Auto-clear (seconds) <input type="number" aria-label="Auto-clear seconds" min="0" max="86400" style={{...field,width:95}} disabled={locked} value={profile.autoClear??0} onChange={e=>setPhase({autoClear:e.target.value===''?'':Number(e.target.value)})}/></label>
       {edit.original && edit.name.trim()!==label(edit.original) && <small>Check Home Assistant automations that use the old name.</small>}
     </div>}
     <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,280px),1fr))',gap:14}}>
@@ -11301,7 +11303,7 @@ function NotificationSettings({devices}) {
             <strong>{title}</strong>
             <Pill small disabled={locked||unavailable} onClick={()=>runPreview(phase)}>Preview {phase}</Pill>
           </div>
-          <div style={{fontSize:13,color:'var(--muted)'}}>{pending?'Repeats until cleared':'Plays once for 1.5 seconds'}</div>
+          <div style={{fontSize:13,color:'var(--muted)'}}>{pending?(profile.autoClear?'Until auto-clear or switch off':'Repeats until cleared'):'Plays once for 1.5 seconds'}</div>
           <div style={section}>Ring</div>
           <div style={{...row,gap:8}}>
             <span>{colors.length===1?'Color':'Colors'}</span>

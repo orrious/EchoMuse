@@ -296,7 +296,7 @@ class NotificationPreferencesTests(unittest.TestCase):
             self.assertEqual(restored.animation(), PRESETS[key])
             self.assertEqual(restored.resolve("Mailbox"),"Desk")
             self.assertEqual(restored.data["phases"][key]["arrivalLevel"],100)
-            self.assertEqual(restored.data["phases"][key]["level"],10)
+            self.assertEqual(restored.data["phases"][key]["level"],1)
             self.assertEqual(scaled_chime("Silver bells",0),bytes(48000))
 
     def test_delete_restore_and_references(self):
@@ -318,10 +318,48 @@ class NotificationPreferencesTests(unittest.TestCase):
             self.assertNotIn(key, prefs.options())
             self.assertIsNone(prefs.resolve("Renamed"))
             prefs.save(prefs.restore_pattern(key))
-            self.assertIn(key, prefs.options())
+            self.assertIn("Info", prefs.options())
             self.assertEqual(prefs.animation(key),PRESETS[key])
             self.assertEqual(prefs.data["style"],"Green pulse")
             for name in list(prefs.available())[1:]:
                 prefs.save(prefs.remove_pattern(name,key))
             with self.assertRaisesRegex(ValueError, "last one"):
                 prefs.remove_pattern(key,key)
+
+    def test_local_category_priorities_and_expiry(self):
+        from em_notification import ActiveNotifications, Preferences, CRITICAL, INFO
+        with tempfile.TemporaryDirectory() as folder:
+            prefs = Preferences(Path(folder) / "settings.json")
+            keys = [prefs.resolve(name) for name in
+                    ("Critical", "Warning", "Attention", "Reminder", "Personal", "Info", "Success")]
+            self.assertEqual([prefs.data["phases"][key]["priority"] for key in keys],
+                             [100, 80, 60, 50, 40, 20, 10])
+            self.assertEqual(prefs.data["phases"][INFO]["level"], 1)
+            self.assertEqual(prefs.data["phases"][CRITICAL]["pendingSound"], "Alarm")
+            active = ActiveNotifications(Path(folder) / "active.json")
+            active.update({key: 50 if key == keys[2] else 0 for key in reversed(keys)})
+            for key in keys:
+                self.assertEqual(active.winner(prefs.data, False), key)
+                active.update({k: v for k, v in active.requests.items() if k != key})
+            active.update({INFO: 0, keys[2]: 50, CRITICAL: 0})
+            restored = ActiveNotifications(active.path)
+            restored.load(prefs.available(), 51)
+            self.assertEqual(list(restored.requests), [INFO, CRITICAL])
+            self.assertEqual(restored.winner(prefs.data, False), CRITICAL)
+            restored.update({INFO: 0})
+            self.assertEqual(restored.winner(prefs.data, False), INFO)
+            restored.update({})
+            self.assertIsNone(restored.winner(prefs.data, False))
+
+    def test_category_settings_survive_edits_and_restart(self):
+        from em_notification import Preferences, INFO
+        with tempfile.TemporaryDirectory() as folder:
+            prefs = Preferences(Path(folder) / "settings.json")
+            prefs.data["phases"][INFO].update(priority=35, level=4, autoClear=30)
+            prefs.save(prefs.data)
+            prefs.load()
+            profile = prefs.data["phases"][INFO]
+            self.assertEqual((profile["priority"], profile["level"], profile["autoClear"]), (35, 4, 30))
+            for invalid in (dict(priority=101), dict(priority=True), dict(autoClear=-1)):
+                with self.assertRaises(ValueError):
+                    prefs.save(dict(prefs.data, phases={INFO: invalid}))
