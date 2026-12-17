@@ -170,8 +170,8 @@ automation that selects an option by its old display name.
 
 ## Delete a notification
 
-Select Delete notification, choose a replacement for the controller and
-affected Dots, then confirm. Keep at least one notification available.
+In Edit, select Delete notification and confirm. The controller and affected
+Dots switch to the first remaining notification. Keep at least one available.
 Custom notifications are permanently removed. Deleted built-in notifications
 can be restored with their factory settings from Deleted built-in notifications.
 Check Home Assistant automations that select the deleted name. This operation

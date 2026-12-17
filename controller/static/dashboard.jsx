@@ -11364,11 +11364,6 @@ function NotificationSettings({devices}) {
         {replacement!==null && <div role="group" aria-label="Confirm notification deletion" style={{display:'grid',gap:10,padding:14,borderRadius:12,background:'var(--surface)',border:'1px solid var(--border-hard)'}}>
           <strong>Delete “{label(cfg.style)}”?</strong>
           <div style={{fontSize:13}}>{Array.isArray(selected)?'You can restore the factory version later. Your edits will be lost.':'This custom notification will be permanently deleted.'}</div>
-          <label>Replace on the controller and affected Dots
-            <select style={{...field,width:'100%',marginTop:6}} aria-label="Replacement notification" value={replacement} disabled={busy} onChange={e=>setReplacement(e.target.value)}>
-              {remaining.map(k=><option key={k} value={k}>{label(k)}</option>)}
-            </select>
-          </label>
           <small>Check Home Assistant automations that select this notification by name.</small>
           <div style={row}>
             <Pill danger disabled={busy} onClick={()=>changePatternList({deletePattern:cfg.style,replacement})}>Confirm deletion</Pill>
