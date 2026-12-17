@@ -113,9 +113,10 @@ use only the animation, so they cannot trigger chains of other profiles.
 Import referenced custom rings before importing a profile that uses them.
 
 - Arrival plays once when the switch turns on and lasts 1.5 seconds.
-- Pending repeats until cleared. For a pulse the quiet cue targets the
-  brightness peak. Fast pulses skip cycles to avoid overlapping sounds.
-  Other patterns repeat their pending cue every four seconds.
+- Pending repeats until cleared. Gentle pulse follows the bright half of each
+  pulsing ring cycle. The sound swells to the light peak and fades to silence.
+  Preview pending runs two cycles in your browser. Other chimes skip fast cycles
+  to avoid overlap. Non-pulsing patterns repeat their cue every four seconds.
 
 Yellow slow pulse starts with steady yellow and Silver bells. Pending uses
 a four-second yellow pulse and Gentle pulse at 10% signal amplitude. These

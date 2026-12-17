@@ -11008,6 +11008,17 @@ function NotificationSettings() {
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [edit, setEdit] = useState(null);
+  const preview = useRef(null);
+  const [previewRing, setPreviewRing] = useState(null);
+  function stopPreview() {
+    const current = preview.current;
+    preview.current = null;
+    if (current) {
+      cancelAnimationFrame(current.frame);
+      current.ctx.close().catch(()=>{});
+    }
+  }
+  useEffect(()=>()=>stopPreview(),[]);
   const url = '/api/notifications';
   const fail = e => setNote(e.error || e.message || 'Unable to save settings.');
   useEffect(() => { API.get(url).then(setCfg).catch(fail); }, []);
@@ -11015,16 +11026,44 @@ function NotificationSettings() {
   const sound = edit ? edit.sound : cfg.sounds[cfg.style];
   const profile = edit ? edit.profile : cfg.phases[cfg.style];
   function setPhase(change) {
+    stopPreview(); setPreviewRing(null);
     const next = {...profile,...change};
     if (edit) setEdit({...edit,profile:next});
     else save({phases:{...cfg.phases,[cfg.style]:next}});
   }
-  async function previewSound(sound,level) {
+  async function previewSound(sound,level,pending) {
+    stopPreview();
+    setPreviewRing(null);
     try {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const current = {ctx};
+      preview.current = current;
       await ctx.resume();
+      if (preview.current !== current) return;
       const notes = cfg.chimes[sound];
-      const start = ctx.currentTime + .02;
+      const start = ctx.currentTime + .05;
+      const target = cfg.presets[profile.pending] || cfg.custom[profile.pending] || spec;
+      const ring = Array.isArray(target) ? {pattern:target[0],colors:target[1],periodMs:target[2]} : target;
+      if (pending && sound==='Gentle pulse' && ring.pattern==='pulse') {
+        const cycle = Math.min(10000,Math.max(400,ring.periodMs))/1000;
+        for (let i=0;i<2;i++) {
+          const tone=ctx.createOscillator(), gain=ctx.createGain(), t=start+(i+.25)*cycle;
+          tone.frequency.value=notes[0];
+          const curve=Float32Array.from({length:257},(_,j)=>.11*level/100*Math.sin(Math.PI*j/256)**2);
+          gain.gain.setValueCurveAtTime(curve,t,cycle/2);
+          tone.connect(gain).connect(ctx.destination);
+          tone.start(t); tone.stop(t+cycle/2);
+        }
+        const draw=()=>{
+          if (preview.current!==current) return;
+          const phase=Math.max(0,ctx.currentTime-start)/cycle;
+          if (phase>=2) { stopPreview(); setPreviewRing(null); return; }
+          setPreviewRing({colors:ring.colors,opacity:.15+.85*Math.sin(Math.PI*phase)**2});
+          current.frame=requestAnimationFrame(draw);
+        };
+        draw();
+        return;
+      }
       notes.forEach((hz,i)=>{
         const tone=ctx.createOscillator(), gain=ctx.createGain(), t=start+i*.25;
         tone.frequency.value=hz;
@@ -11039,7 +11078,7 @@ function NotificationSettings() {
         }
         tone.connect(gain).connect(ctx.destination);
         tone.start(t); tone.stop(t+.25);
-        if (i===notes.length-1) tone.onended=()=>ctx.close();
+        if (i===notes.length-1) tone.onended=()=>{if(preview.current===current) stopPreview();};
       });
     } catch(e) { fail(e); }
   }
@@ -11050,6 +11089,7 @@ function NotificationSettings() {
   const row = {display:'flex', alignItems:'center', flexWrap:'wrap', gap:12};
   const hex = rgb => '#' + rgb.map(n=>n.toString(16).padStart(2,'0')).join('');
   async function save(changes) {
+    stopPreview(); setPreviewRing(null);
     setBusy(true); setNote('');
     try {
       const updated = await API.post(url, {...cfg, ...changes});
@@ -11077,7 +11117,7 @@ function NotificationSettings() {
   const collision = edit && [...Object.keys(cfg.presets),...Object.keys(cfg.custom)]
     .some(n=>n.toLowerCase()===edit.name.trim().toLowerCase());
   return <div style={{display:'grid',gap:18,color:'var(--text)'}}>
-    <style>{`@keyframes emRingRotate{to{transform:rotate(360deg)}} @keyframes emRingPulse{50%{opacity:.12}}
+    <style>{`@keyframes emRingRotate{to{transform:rotate(360deg)}} @keyframes emRingPulse{0%,100%{opacity:.15}50%{opacity:1}}
       @media(prefers-reduced-motion:reduce){.em-ring-example{animation:none!important}}`}</style>
     <Toggle label="Enable notifications" sub="Show notification rings on all compatible Echos. Turning this off keeps pending messages."
       disabled={busy || !!edit} value={cfg.enabled} onChange={enabled=>save({enabled})}/>
@@ -11086,9 +11126,9 @@ function NotificationSettings() {
     <div style={{...row,background:'var(--card)',padding:18,borderRadius:16,gap:22}}>
       <div style={{background:'#171b22',borderRadius:'50%',padding:8}}>
         <svg className="em-ring-example" width="106" height="106" viewBox="0 0 100 100" aria-label="Ring preview"
-          style={{display:'block',animation:rotating?'emRingRotate '+(Math.max(50,Math.min(10000,spec.periodMs))*12)+'ms steps(12) infinite':spec.pattern==='pulse'?'emRingPulse '+duration+'ms ease-in-out infinite':'none'}}>
+          style={{display:'block',opacity:previewRing?.opacity,animation:previewRing?'none':rotating?'emRingRotate '+(Math.max(50,Math.min(10000,spec.periodMs))*12)+'ms steps(12) infinite':spec.pattern==='pulse'?'emRingPulse '+duration+'ms ease-in-out infinite':'none'}}>
           {Array.from({length:12},(_,i)=><circle key={i} cx="50" cy="9" r="6" transform={'rotate('+i*30+' 50 50)'}
-            fill={spec.pattern==='spin' && i!==0 && i!==11?'#343944':hex(spec.colors[i%spec.colors.length])}/>)}
+            fill={previewRing?hex(previewRing.colors[i%previewRing.colors.length]):spec.pattern==='spin' && i!==0 && i!==11?'#343944':hex(spec.colors[i%spec.colors.length])}/>)}
         </svg>
       </div>
       <div style={{flex:'1 1 220px',display:'grid',gap:10}}>
@@ -11121,7 +11161,7 @@ function NotificationSettings() {
             onChange={e=>setPhase({level:Number(e.target.value)})}>
             {[5,10,25,50,100].map(n=><option key={n} value={n}>{n}%</option>)}
           </select></label>}
-          <Pill small disabled={cue==='Silent'} onClick={()=>previewSound(cue,pending?profile.level:100)}>Preview {phase} sound</Pill>
+          <Pill small disabled={cue==='Silent'} onClick={()=>{if(pending && previewRing){stopPreview();setPreviewRing(null);}else previewSound(cue,pending?profile.level:100,pending);}}>{pending && previewRing?"Stop preview":"Preview "+phase}</Pill>
         </div>;
       })}
     </div>

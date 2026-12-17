@@ -1,6 +1,7 @@
 """Low-priority, renewable device-side notification lights."""
 import asyncio
 import hashlib
+from functools import lru_cache
 import json
 import logging
 from pathlib import Path
@@ -70,6 +71,20 @@ def quiet_cue(pcm, level):
 
 LEVELS = (5, 10, 25, 50, 100)
 QUIET_AUDIO = {(k, level): quiet_cue(v, level) for k, v in CHIME_AUDIO.items() for level in LEVELS[:-1]}
+
+
+@lru_cache(maxsize=16)
+def pulse_pcm(period_ms, level):
+    """Render only the bright half of the LED cycle, silent at both ends."""
+    import numpy as np
+
+    count = 24 * period_ms  # half a cycle at 48 kHz
+    i = np.arange(count, dtype=np.float64)
+    # Firmware brightness is .15 + .85*sin(pi*phase)^2. Start at phase .25,
+    # mute the dim half and smoothly fade in and out around the crest.
+    envelope = np.sin(np.pi * i / (count - 1)) ** 2
+    wave = np.sin(2 * np.pi * CHIMES["Gentle pulse"][0] * i / 48000)
+    return np.rint(3600 * level / 100 * envelope * wave).astype("<i2").tobytes()
 
 
 class Ring:
@@ -165,11 +180,12 @@ class Ring:
         cycle = period / 1000 if pattern == "pulse" else 4
         # For fast pulses skip whole cycles so cues never overlap.
         import math
-        interval = cycle * math.ceil(1.5 / cycle)
+        synced = pattern == "pulse" and profile["pendingSound"] == "Gentle pulse"
+        interval = cycle if synced else cycle * math.ceil(1.5 / cycle)
         if changed or now >= until:
             anim = dict(pattern=pattern, colors=colors, periodMs=period, ttlSec=25)
             await self.send_frame(device, frame, anim, now + cycle * math.ceil(12 / cycle))
-            self.next_cue = now + max(.04, cycle / 2 - .125)
+            self.next_cue = now + (cycle / 4 if synced else max(.04, cycle / 2 - .125))
         if arrival:
             self.delay = min(1, self.arrival_until - now)
             if self.cue_pending:
@@ -179,7 +195,10 @@ class Ring:
             self.cue_pending = False
             if now >= self.next_cue:
                 self.next_cue += (1 + int((now - self.next_cue) / interval)) * interval
-                await self.play_chime(device, profile["pendingSound"], profile["level"])
+                late = now - (self.next_cue - interval)
+                if not synced or late < cycle / 2:
+                    await self.play_chime(device, profile["pendingSound"], profile["level"],
+                                          period if synced else 0, late)
             self.delay = min(1, self.next_cue - now)
 
     async def send_frame(self, device, frame, anim, until):
@@ -193,7 +212,7 @@ class Ring:
         LOG.info("[%s] Notification ring sent: %s", self.server.device_id,
                  f"{frame[0]} {frame[2]}" if frame else "off")
 
-    async def play_chime(self, device, name, level):
+    async def play_chime(self, device, name, level, period=0, late=0):
         data = preferences.data
         if not data["audible"] or name == "Silent":
             return
@@ -203,6 +222,10 @@ class Ring:
                 or self.server.output_mute.muted or device.is_busy() or device.speaker_busy
                 or device.timer_alarm_ringing or self.devices.get(self.server.device_id) is not device):
             return
+        if period:
+            pcm = pulse_pcm(period, level)[int(late * 48000) * 2:]
+            if not pcm:
+                return
         device.cancel_event.clear()
         await play_pcm(device, pcm)
 

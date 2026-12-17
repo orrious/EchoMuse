@@ -113,7 +113,7 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
                 self.ring.next_cue = asyncio.get_running_loop().time() - .01
                 await self.ring.refresh()
                 self.assertEqual(play.await_count, expected)
-                self.assertEqual(play.await_args.args[1], n.QUIET_AUDIO["Gentle pulse", 10])
+                self.assertTrue(185000 < len(play.await_args.args[1]) <= 192000)
                 await self.ring.refresh()
                 self.assertEqual(play.await_count, expected)
             self.ring.enabled = False
@@ -121,6 +121,20 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
             await self.ring.refresh()
             self.assertEqual(play.await_count, 3)
             self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "off")
+
+    def test_swell_tracks_ring(self):
+        import em_notification as n
+        from array import array
+        for period in (400, 1800, 4000, 10000):
+            samples = array("h", n.pulse_pcm(period, 10))
+            self.assertEqual(len(samples), 24 * period)
+            self.assertEqual((samples[0], samples[-1]), (0, 0))
+            size = len(samples) // 10
+            peaks = [max(samples[i*size:(i+1)*size]) for i in range(10)]
+            self.assertLess(peaks[0], 40)
+            self.assertGreater(peaks[4], 350)
+            self.assertEqual(peaks[:5], sorted(peaks[:5]))
+            self.assertEqual(peaks[5:], sorted(peaks[5:], reverse=True))
 
     async def test_chime_library(self):
         import em_notification as n
