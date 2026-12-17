@@ -286,3 +286,30 @@ class NotificationPreferencesTests(unittest.TestCase):
             self.assertEqual(restored.data["phases"][key]["arrivalLevel"],100)
             self.assertEqual(restored.data["phases"][key]["level"],10)
             self.assertEqual(scaled_chime("Silver bells",0),bytes(48000))
+
+    def test_delete_restore_and_references(self):
+        from em_notification import Preferences
+        with tempfile.TemporaryDirectory() as folder:
+            prefs = Preferences(Path(folder) / "test.json")
+            key = "Yellow slow pulse"
+            spec = dict(pattern="pulse", colors=[[25,120,45]], periodMs=2000)
+            prefs.save(dict(prefs.data, custom={"Desk":spec},style="Desk",
+                            phases={key:dict(pending="Desk")}))
+            prefs.save(prefs.remove_pattern("Desk",key))
+            self.assertEqual(prefs.data["style"],key)
+            self.assertNotIn("Desk", prefs.data["custom"])
+            self.assertEqual(prefs.data["phases"][key]["pendingRing"],spec)
+            prefs.save(dict(prefs.data, labels={key:"Renamed"},overrides={key:spec}))
+            prefs.save(prefs.remove_pattern(key,"Green pulse"))
+            prefs.load()
+            self.assertEqual(prefs.data["style"],"Green pulse")
+            self.assertNotIn(key, prefs.options())
+            self.assertIsNone(prefs.resolve("Renamed"))
+            prefs.save(prefs.restore_pattern(key))
+            self.assertIn(key, prefs.options())
+            self.assertEqual(prefs.animation(key),PRESETS[key])
+            self.assertEqual(prefs.data["style"],"Green pulse")
+            for name in list(prefs.available())[1:]:
+                prefs.save(prefs.remove_pattern(name,key))
+            with self.assertRaisesRegex(ValueError, "last one"):
+                prefs.remove_pattern(key,key)

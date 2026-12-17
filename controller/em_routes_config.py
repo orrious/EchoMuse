@@ -140,7 +140,15 @@ async def _notifications(request):
 
     if request.method == "POST":
         try:
-            em_esphome._controller.save(await em_http.json_body(request), publish=True)
+            data = await em_http.json_body(request)
+            prefs = em_notification.preferences
+            if isinstance(data, dict) and "deletePattern" in data:
+                data = prefs.remove_pattern(data["deletePattern"], data.get("replacement"))
+            elif isinstance(data, dict) and "restorePattern" in data:
+                data = prefs.restore_pattern(data["restorePattern"])
+            elif isinstance(data, dict) and data.get("deleted", []) != prefs.data["deleted"]:
+                raise ValueError("Notification list changed. Reopen Notifications to refresh.")
+            em_esphome._controller.save(data, publish=True)
         except ValueError as exc:
             return em_http.error("invalid_style", str(exc), 400)
     return em_http.ok(dict(em_notification.preferences.data, presets=em_notification.PRESETS,

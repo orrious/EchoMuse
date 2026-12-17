@@ -149,12 +149,12 @@ class Ring:
         self.devices = devices
         key = hashlib.sha256(server.device_id.encode()).hexdigest()[:24]
         self.path = root / f"notification-{key}.txt"
-        self.style = next(iter(PRESETS))
+        self.style = preferences.available()[0]
         if self.path.exists():
             saved = self.path.read_text().strip()
             if saved == "Red steady":
                 saved = CRITICAL
-            if saved in PRESETS:
+            if saved in preferences.available():
                 self.style = saved
         self.cue_pending = False
         self.arrival_until = self.next_cue = 0
@@ -180,7 +180,7 @@ class Ring:
         if phase not in ("both", "arrival", "pending"):
             raise ValueError("Choose arrival, pending or both.")
         if type(audible) is not bool or not isinstance(style, str):
-            raise ValueError("Choose a pattern and audio setting.")
+            raise ValueError("Choose a notification and audio setting.")
         # Isolated snapshot. Never persist a test or alter the ESPHome switch.
         config = Preferences()
         config.data = config.validate(dict(draft if draft is not None else preferences.data,
@@ -230,7 +230,7 @@ class Ring:
             self.configure(self.enabled, self.style)
 
     def configure(self, enabled, style):
-        if style not in PRESETS:
+        if style not in preferences.available():
             return
         if style != self.style:
             tmp = self.path.with_suffix(".tmp")
@@ -417,26 +417,30 @@ class Preferences:
             raise ValueError("Choose whether to enable notifications.")
         custom = data.get("custom")
         if not isinstance(custom, dict) or len(custom) > 24:
-            raise ValueError("Choose up to 24 custom styles.")
+            raise ValueError("Choose up to 24 custom notifications.")
         overrides = data.get("overrides", {})
         if not isinstance(overrides, dict) or not overrides.keys() <= PRESETS.keys():
-            raise ValueError("Only built-in styles can have overrides.")
+            raise ValueError("Only built-in notifications can have overrides.")
         names = {name.casefold() for name in PRESETS}
         clean = {}
         for name, spec in {**custom, **overrides}.items():
             if (not isinstance(name, str) or not re.fullmatch(r"[\w][\w .-]{0,39}", name)
                     or name.strip() != name or (name.casefold() in names and name not in overrides)):
-                raise ValueError("Use a unique style name of 1–40 characters.")
+                raise ValueError("Use a unique notification name of 1–40 characters.")
             names.add(name.casefold())
             clean[name] = Preferences.validate_ring(spec)
         if custom.keys() & PRESETS.keys():
-            raise ValueError("Use a unique custom style name.")
+            raise ValueError("Use a unique custom notification name.")
         overrides = {name: clean.pop(name) for name in overrides}
+        deleted = data.get("deleted", [])
+        if not isinstance(deleted, list) or any(not isinstance(k, str) or k not in PRESETS for k in deleted):
+            raise ValueError("Invalid deleted notifications.")
+        deleted = list(dict.fromkeys(deleted))
         style = data.get("style")
         if style == "Red steady":
             style = CRITICAL
-        if not isinstance(style, str) or (style not in PRESETS and style not in clean):
-            raise ValueError("Select a valid notification style.")
+        if not isinstance(style, str) or style in deleted or (style not in PRESETS and style not in clean):
+            raise ValueError("Select a valid notification.")
         audible = data.get("audible", False)
         sounds = data.get("sounds", {})
         if type(audible) is not bool or not isinstance(sounds, dict):
@@ -450,7 +454,7 @@ class Preferences:
             choices[key] = cue
         labels = data.get("labels", {})
         if not isinstance(labels, dict):
-            raise ValueError("Invalid pattern names.")
+            raise ValueError("Invalid notification names.")
         display = {}
         reserved = {key.casefold(): key for key in choices}
         for key in choices:
@@ -459,7 +463,7 @@ class Preferences:
                     or not label.isprintable() or label != label.strip()
                     or reserved.get(label.casefold(), key) != key
                     or label.casefold() == "red steady"):
-                raise ValueError("Use a unique pattern name of 1–40 characters.")
+                raise ValueError("Use a unique notification name of 1–40 characters.")
             reserved[label.casefold()] = key
             display[key] = label
         phases = data.get("phases", {})
@@ -501,8 +505,43 @@ class Preferences:
                     if type(value) is not int or not 1 <= value <= 100:
                         raise ValueError("Choose brightness from 1 to 100%.")
                     profiles[key][field] = value
-        return dict(enabled=data["enabled"], style=style, custom=clean, phases=profiles,
+        return dict(enabled=data["enabled"], style=style, custom=clean, phases=profiles, deleted=deleted,
                     audible=audible, sounds=choices, overrides=overrides, labels=display)
+
+    def remove_pattern(self, key, replacement):
+        """Build a validated replacement without changing the live settings."""
+        from copy import deepcopy
+
+        data = deepcopy(self.data)
+        active = self.available()
+        if not isinstance(key, str) or key not in active:
+            raise ValueError("This notification is no longer available.")
+        if len(active) == 1:
+            raise ValueError("Create another notification before deleting the last one.")
+        if not isinstance(replacement, str) or replacement == key or replacement not in active:
+            raise ValueError("Select an available replacement notification.")
+        # Older profiles can still reference another pattern's animation.
+        pattern, colors, period = self.animation(key)
+        for profile in data["phases"].values():
+            for phase in ("arrival", "pending"):
+                if profile[phase] == key:
+                    profile[phase] = ""
+                    profile[phase + "Ring"] = dict(pattern=pattern, colors=colors, periodMs=period)
+        if data["style"] == key:
+            data["style"] = replacement
+        if key in PRESETS:
+            data["deleted"].append(key)
+        for field in ("custom", "overrides", "labels", "phases", "sounds"):
+            data[field].pop(key, None)
+        return self.validate(data)
+
+    def restore_pattern(self, key):
+        if not isinstance(key, str) or key not in self.data["deleted"]:
+            raise ValueError("Select a removed built-in notification.")
+        return self.validate(dict(self.data, deleted=[k for k in self.data["deleted"] if k != key]))
+
+    def available(self):
+        return [k for k in self.data["labels"] if k not in self.data["deleted"]]
 
     def save(self, data):
         clean = self.validate(data)
@@ -515,10 +554,10 @@ class Preferences:
         return self.data["labels"].get(key, key)
 
     def options(self, builtins_only=False):
-        return [self.label(k) for k in (PRESETS if builtins_only else self.data["labels"])]
+        return [self.label(k) for k in self.available() if not builtins_only or k in PRESETS]
 
     def resolve(self, label):
-        return next((k for k, v in self.data["labels"].items() if v == label), None)
+        return next((k for k in self.available() if self.label(k) == label), None)
 
     def animation(self, style=None):
         style = style or self.data["style"]

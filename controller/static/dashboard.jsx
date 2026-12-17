@@ -11029,6 +11029,7 @@ function NotificationSettings({devices}) {
   const [seconds,setSeconds] = useState(0);
   const dots = devices.filter(d=>d.approved).sort((a,b)=>(a.label||a.device_id).localeCompare(b.label||b.device_id));
   const dot = dots.find(d=>d.device_id===target);
+  const [replacement,setReplacement] = useState(null);
   const testUrl='/api/notifications/test';
   useEffect(()=>{
     if (!running) return;
@@ -11041,13 +11042,25 @@ function NotificationSettings({devices}) {
   },[running]);
   if (!cfg) return <div role="status">{note || 'Loading notification styles…'}</div>;
   const label = key => cfg.labels?.[key] || key;
-  const keys = [...Object.keys(cfg.presets),...Object.keys(cfg.custom)];
+  const deleted = cfg.deleted || [];
+  const allKeys = [...Object.keys(cfg.presets),...Object.keys(cfg.custom)];
+  const keys = allKeys.filter(k=>!deleted.includes(k));
+  const remaining = keys.filter(k=>k!==cfg.style);
+  async function changePatternList(action) {
+    setBusy(true); setNote('');
+    try {
+      const updated=await API.post(url,action);
+      setCfg(updated); setReplacement(null);
+      setNote(action.deletePattern?'Notification deleted.':'Built-in notification restored.');
+    } catch(e) {fail(e);setReplacement(null);}
+    finally {setBusy(false);}
+  }
   function draftConfig() {
     const {name,sound:cue,original}=edit;
     const phases=standaloneProfile();
     const style=phases.pendingRing;
     let key=original || name.trim();
-    if (!original && (!/^[a-zA-Z0-9_][a-zA-Z0-9_ .-]{0,39}$/.test(key) || keys.some(k=>k.toLowerCase()===key.toLowerCase()))) {
+    if (!original && (!/^[a-zA-Z0-9_][a-zA-Z0-9_ .-]{0,39}$/.test(key) || allKeys.some(k=>k.toLowerCase()===key.toLowerCase()))) {
       key='Pattern '+Math.random().toString(36).slice(2,12);
     }
     const bucket=Object.hasOwn(cfg.presets,key)?'overrides':'custom';
@@ -11081,7 +11094,7 @@ function NotificationSettings({devices}) {
     if (edit) setEdit({...edit,profile:next});
     else save({phases:{...cfg.phases,[cfg.style]:next}});
   }
-  const locked = busy || sending || !!running;
+  const locked = busy || sending || !!running || replacement!==null;
   const unavailable = !!target && !dot?.connected;
   async function runPreview(phase='both') {
     setNote(''); setSending(true);
@@ -11189,12 +11202,12 @@ function NotificationSettings({devices}) {
   async function readFile(file) {
     if (!file) return;
     try {
-      if (file.size > 32768) throw Error('Use a style file under 32 KB.');
+      if (file.size > 32768) throw Error('Use a notification file under 32 KB.');
       const {name,pattern,colors,periodMs,sound="Soft bell",profile={arrival:"",pending:"",pendingSound:"Gentle pulse",level:10}} = JSON.parse(await file.text());
       if (typeof name !== 'string' || !['pulse','spin','rotate','solid','flash'].includes(pattern) ||
           !Array.isArray(colors) || colors.length < 1 || colors.length > 12 ||
           !colors.every(c=>Array.isArray(c) && c.length===3 && c.every(v=>Number.isInteger(v)&&v>=0&&v<=255)) ||
-          !Number.isInteger(periodMs)) throw Error('Choose an EchoMuse style JSON file.');
+          !Number.isInteger(periodMs)) throw Error('Choose an EchoMuse notification JSON file.');
       if (!Object.hasOwn(cfg.chimes,sound)) throw Error('Unknown notification sound.');
       if (!profile || !Object.hasOwn(cfg.chimes,profile.pendingSound) || !(Number.isInteger(profile.level)&&profile.level>=0&&profile.level<=100) ||
           ![profile.arrival,profile.pending].every(n=>n==='' || Object.hasOwn(cfg.presets,n) || Object.hasOwn(cfg.custom,n)))
@@ -11206,12 +11219,12 @@ function NotificationSettings({devices}) {
           !r.colors.every(c=>Array.isArray(c)&&c.length===3&&c.every(v=>Number.isInteger(v)&&v>=0&&v<=255))))
           throw Error('Invalid '+part+' ring.');
       }
-      setEdit({name,pattern,colors,periodMs,sound,profile}); setNote('Review the imported style, then save.');
+      setEdit({name,pattern,colors,periodMs,sound,profile}); setNote('Review the imported notification, then save.');
     } catch(e) { fail(e); }
   }
   const duration = Math.max(400,Math.min(10000,spec.periodMs || 1000));
   const rotating = ['spin','rotate'].includes(spec.pattern);
-  const collision = edit && keys.some(n=>n!==edit.original && [n,label(n)].some(v=>v.toLowerCase()===edit.name.trim().toLowerCase()));
+  const collision = edit && allKeys.some(n=>n!==edit.original && [n,label(n)].some(v=>v.toLowerCase()===edit.name.trim().toLowerCase()));
   return <div style={{display:'grid',gap:18,color:'var(--text)'}}>
     <style>{`@keyframes emRingRotate{to{transform:rotate(360deg)}} @keyframes emRingPulse{0%,100%{opacity:.15}50%{opacity:1}}
       @media(prefers-reduced-motion:reduce){.em-ring-example{animation:none!important}}`}</style>
@@ -11229,9 +11242,9 @@ function NotificationSettings({devices}) {
       </div>
       <div style={{flex:'1 1 220px',display:'grid',gap:10}}>
         <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(175px,1fr))',gap:12}}>
-          <label>Controller pattern
+          <label>Notification
             <select style={{...field,width:'100%',marginTop:6}} disabled={locked||!!edit} value={edit?'':cfg.style} onChange={e=>save({style:e.target.value})}>
-              {edit?<option value="">{edit.name||"Current draft"}</option>:keys.map(n=><option key={n} value={n}>{label(n)}</option>)}
+              {edit?<option value="">{edit.name||"New notification"}</option>:keys.map(n=><option key={n} value={n}>{label(n)}</option>)}
             </select>
           </label>
           <label>Preview device
@@ -11242,17 +11255,41 @@ function NotificationSettings({devices}) {
           </label>
         </div>
         <div style={row}>
-          {!edit && <Pill small accent disabled={locked} onClick={()=>{setEdit({...spec,original:cfg.style,name:label(cfg.style),sound,profile:standaloneProfile()});setNote('');}}>Edit pattern</Pill>}
-          <Pill small accent={!running} danger={!!running} disabled={sending||(!running&&(busy||unavailable))} onClick={()=>runPreview()}>
-            {running?'Stop preview · '+seconds+'s':'Preview pattern'}
+          {!edit && <Pill small accent disabled={locked} onClick={()=>{
+            setEdit({name:'',pattern:'pulse',colors:[[145,75,0]],periodMs:4000,sound:'Echo 01 · Classic',
+              profile:{arrival:'',pending:'',arrivalRing:{pattern:'solid',colors:[[145,75,0]],periodMs:0},
+                pendingSound:'Gentle pulse',arrivalLevel:100,level:10,brightness:100}});
+            setNote('');
+          }}>Add notification</Pill>}
+          {!edit && <Pill small disabled={locked} onClick={()=>{setEdit({...spec,original:cfg.style,name:label(cfg.style),sound,profile:standaloneProfile()});setNote('');}}>Edit notification</Pill>}
+          {!edit && <Pill small danger disabled={locked||!remaining.length} onClick={()=>{setNote('');setReplacement(remaining[0]);}}>Delete notification</Pill>}
+        </div>
+        <div style={row}>
+          <Pill small accent={!running} danger={!!running} disabled={sending||(!running&&(locked||unavailable))} onClick={()=>runPreview()}>
+            {running?'Stop preview · '+seconds+'s':'Preview notification'}
           </Pill>
           {target && <label><input type="checkbox" checked={includeSound} disabled={locked} onChange={e=>setIncludeSound(e.target.checked)}/> Include sound</label>}
         </div>
-        <div style={{color:'var(--muted)',fontSize:13}}>Home Assistant uses this pattern for controller broadcasts. Use Critical red flash for urgent alerts. Steady red is reserved for microphone mute.</div>
+        {replacement!==null && <div role="group" aria-label="Confirm notification deletion" style={{display:'grid',gap:10,padding:14,borderRadius:12,background:'var(--surface)',border:'1px solid var(--border-hard)'}}>
+          <strong>Delete “{label(cfg.style)}”?</strong>
+          <div style={{fontSize:13}}>{Array.isArray(selected)?'You can restore the factory version later. Your edits will be lost.':'This custom notification will be permanently deleted.'}</div>
+          <label>Replace on the controller and affected Dots
+            <select style={{...field,width:'100%',marginTop:6}} aria-label="Replacement notification" value={replacement} disabled={busy} onChange={e=>setReplacement(e.target.value)}>
+              {remaining.map(k=><option key={k} value={k}>{label(k)}</option>)}
+            </select>
+          </label>
+          <small>Check Home Assistant automations that select this notification by name.</small>
+          <div style={row}>
+            <Pill danger disabled={busy} onClick={()=>changePatternList({deletePattern:cfg.style,replacement})}>Confirm deletion</Pill>
+            <Pill disabled={busy} onClick={()=>setReplacement(null)}>Cancel</Pill>
+          </div>
+        </div>}
+        {!remaining.length && <small>Create or restore another notification before deleting the last one.</small>}
+        <div style={{color:'var(--muted)',fontSize:13}}>Home Assistant uses this notification for controller broadcasts. Use Critical red flash for urgent alerts. Steady red is reserved for microphone mute.</div>
       </div>
     </div>
     {edit && <div style={row}>
-      <label>Pattern name <input disabled={locked} style={field} placeholder="Pattern name" aria-label="Pattern name" maxLength={40} value={edit.name} onChange={e=>setEdit({...edit,name:e.target.value})}/></label>
+      <label>Notification name <input disabled={locked} style={field} placeholder="Notification name" aria-label="Notification name" maxLength={40} value={edit.name} onChange={e=>setEdit({...edit,name:e.target.value})}/></label>
       {edit.original && edit.name.trim()!==label(edit.original) && <small>Check Home Assistant automations that use the old name.</small>}
     </div>}
     <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,280px),1fr))',gap:14}}>
@@ -11320,15 +11357,16 @@ function NotificationSettings({devices}) {
       })}
     </div>
     {!edit ? <div style={row}>
-      <Pill accent disabled={locked} onClick={()=>{setEdit({...spec,name:'',sound,profile:standaloneProfile()});setNote('');}}>Create style</Pill>
       <label style={{cursor:'pointer',textDecoration:'underline'}}>Import JSON<input type="file" accept=".json,application/json" hidden disabled={locked}
         onChange={e=>{readFile(e.target.files[0]);e.target.value='';}}/></label>
-      <a style={{color:'var(--text)'}} download={label(cfg.style)+'.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({name:label(cfg.style),...spec,sound,profile:standaloneProfile()},null,2))}>Export style</a>
+      <a style={{color:'var(--text)'}} download={label(cfg.style)+'.json'} href={'data:application/json;charset=utf-8,'+encodeURIComponent(JSON.stringify({name:label(cfg.style),...spec,sound,profile:standaloneProfile()},null,2))}>Export notification</a>
       {Array.isArray(selected) && <Pill disabled={locked} onClick={restore}>Restore default</Pill>}
-      {!Array.isArray(selected) && <Pill danger disabled={locked} onClick={()=>{
-        if (!window.confirm('Delete '+label(cfg.style)+' and restore the yellow pulse?')) return;
-        const custom={...cfg.custom}; delete custom[cfg.style]; save({custom,style:'Yellow slow pulse'});
-      }}>Delete style</Pill>}
+      {deleted.length>0 && <details style={{width:'100%'}}>
+        <summary style={{cursor:'pointer'}}>Deleted built-in notifications ({deleted.length})</summary>
+        {deleted.map(k=><div style={{...row,marginTop:8}} key={k}><span>{k}</span>
+          <Pill small disabled={locked} onClick={()=>changePatternList({restorePattern:k})}>Restore notification</Pill>
+        </div>)}
+      </details>}
     </div> : <>
       <div style={row}><Pill accent disabled={locked || collision || !edit.name.trim()} onClick={()=>{
         save(draftConfig());

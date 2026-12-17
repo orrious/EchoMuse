@@ -3,9 +3,9 @@
 ## Controller broadcasts
 
 Open Settings → Notifications as an administrator. Enable notifications, choose
-a controller pattern, or use Create style to start from the current selection.
+a notification, or use Add notification to start a new one.
 Import JSON opens a preview. Save and select adds the style to the controller
-and refreshes its ESPHome connection. Export style downloads a single style.
+and refreshes its ESPHome connection. Export notification downloads the selected configuration.
 For example, save this as amber.json and import it.
 
 ```json
@@ -110,7 +110,7 @@ data:
 
 ## Arrival and pending cues
 
-Select Edit pattern under Settings → Notifications. Each phase has its own
+Select Edit notification under Settings → Notifications. Each phase has its own
 ring colors, motion, speed, brightness, sound and volume. Speed is displayed
 as seconds per cycle or full rotation. Steady rings have no speed control.
 Saving or exporting a pattern captures the actual settings of both phases.
@@ -139,22 +139,22 @@ vary. The controller synthesizes each from overlapping sine waves and individual
 amplitude curves. No Amazon recordings are bundled. Classic is the yellow
 slow pulse arrival default unless you have already saved another sound.
 
-## Preview a pattern
+## Preview a notification
 
-Under Settings → Notifications, use Preview device beside Controller pattern.
+Under Settings → Notifications, use Preview device beside Notification.
 Choose This browser or a connected Dot. Offline Dots appear disabled. Preview
-pattern plays arrival and pending for 15 seconds. Preview arrival and Preview
+notification plays arrival and pending for 15 seconds. Preview arrival and Preview
 pending use the same destination. Stop preview ends playback early.
 
 A Dot preview is silent unless Include sound is checked. This affects only
 the preview, independently of household audio. The device still honors mute.
 The preview uses the current pattern or unsaved draft. It never creates an
-inbox entry or changes the saved pattern. Selecting a new Controller pattern
+inbox entry or changes the saved pattern. Selecting a new Notification
 itself still changes the household default.
 
-## Edit or rename a pattern
+## Edit or rename a notification
 
-Select a built-in or custom pattern and choose Edit pattern. Change its name,
+Select a built-in or custom pattern and choose Edit notification. Change its name,
 animation, palette, timing, brightness, and each phase's sound and volume.
 Volume scales the cue relative to the Dot's playback volume. Zero silences
 that phase. Changes to one phase leave the other phase intact.
@@ -166,3 +166,13 @@ built-in pattern, including its original name, sounds and levels.
 Pattern references use stable internal identifiers. Home Assistant's ESPHome
 pickers refresh on rename through a brief reconnect. Update any external
 automation that selects an option by its old display name.
+
+
+## Delete a notification
+
+Select Delete notification, choose a replacement for the controller and
+affected Dots, then confirm. Keep at least one notification available.
+Custom notifications are permanently removed. Deleted built-in notifications
+can be restored with their factory settings from Deleted built-in notifications.
+Check Home Assistant automations that select the deleted name. This operation
+does not delete any messages in Notification Desk.

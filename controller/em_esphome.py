@@ -635,7 +635,7 @@ class EchoMuseSatellite(SatelliteServerProtocol):
                     name="Notification Ring", icon="mdi:bell-ring")
                 yield api_pb2.ListEntitiesSelectResponse(
                     key=STYLE_KEY, object_id="notification_pattern",
-                    name="Notification Pattern", options=em_notification.preferences.options(True),
+                    name="Notification Pattern", options=em_notification.preferences.options(),
                     icon="mdi:palette")
             yield api_pb2.ListEntitiesDoneResponse()
             return
@@ -2508,10 +2508,11 @@ class ControllerEndpoint:
     def save(self, data, publish=False):
         prefs = em_notification.preferences
         old = prefs.options()
-        old_builtin = prefs.options(True)
         prefs.save(data)
-        renamed = old_builtin != prefs.options(True)
+        renamed = old != prefs.options()
         for server in _servers.values():
+            if server.ring.style not in prefs.available():
+                server.ring.configure(server.ring.enabled, prefs.data["style"])
             if renamed and server.get_satellite() and "led_anim" in server.capabilities:
                 server.get_satellite().disconnect()
             if server.ring.broadcast or server.ring.enabled:
@@ -2542,7 +2543,6 @@ class ControllerEndpoint:
         from pathlib import Path
         from uuid import uuid4
 
-        em_notification.preferences.load()
         identity = Path("data/controller-esphome-id")
         if not identity.exists():
             identity.write_text(uuid4().hex)
@@ -2599,6 +2599,7 @@ async def start_esphome_servers(
 
     log.info(f"Starting ESPHome servers for {len(approved)} approved device(s)")
 
+    em_notification.preferences.load()
     for row in approved:
         await _register_device_server(row["device_id"], row["label"])
 
