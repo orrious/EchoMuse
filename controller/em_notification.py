@@ -159,8 +159,6 @@ class Ring:
                 self.style = saved
         self.cue_pending = False
         self.arrival_until = self.next_cue = 0
-        self.flash_start = 0
-        self.sound_task = None
         self.delay = 1
         self.broadcast = False
         self.enabled = False
@@ -228,8 +226,7 @@ class Ring:
             if owner is not None:
                 await self.send_frame(device, None, {"pattern": "off"}, 0)
             return
-        own_sound = self.sound_task and not self.sound_task.done()
-        if (device.is_busy() and not own_sound) or device.timer_alarm_ringing:
+        if device.is_busy() or device.timer_alarm_ringing:
             return
         style = data["style"] if self.broadcast else self.style
         profile = data["phases"][style]
@@ -245,20 +242,18 @@ class Ring:
         synced = pattern == "pulse" and profile["pendingSound"] == "Gentle pulse"
         interval = cycle if synced else cycle * math.ceil(1.5 / cycle)
         if pattern == "flash":
-            # Older firmware supports static frames and fades, but no flash.
-            # A one-second expiry also bounds the red frame on a dropped link.
+            # Run the fade on the Dot. Keep its clock running across phases
+            # when the same ring is used for both arrival and pending.
             if changed:
-                if not owner or owner[1:] != frame[1:]:
-                    self.flash_start = now
                 self.next_cue = now + 4
-            if changed or now >= until:
-                step = int((now - self.flash_start) * 2000 / period)
-                boundary = self.flash_start + (step + 1) * period / 2000
-                anim = (dict(pattern="solid", colors=colors, ttlSec=1)
-                        if step % 2 == 0 else dict(pattern="off"))
-                await self.send_frame(device, frame, anim, boundary)
-                until = boundary
-            self.delay = min(self.delay, until - now)
+            if changed and owner and owner[1:] == frame[1:] and now < until:
+                device.notification_frame = (frame, until)
+            elif changed or now >= until:
+                seconds = period / 1000
+                anim = dict(pattern="pulse", colors=colors, periodMs=period, ttlSec=25)
+                until = now + seconds * math.ceil(12 / seconds)
+                await self.send_frame(device, frame, anim, until)
+            self.delay = min(1, until - now)
         elif changed or now >= until:
             anim = dict(pattern=pattern, colors=colors, periodMs=period, ttlSec=25)
             await self.send_frame(device, frame, anim, now + cycle * math.ceil(12 / cycle))
@@ -267,28 +262,16 @@ class Ring:
             self.delay = min(self.delay, self.arrival_until - now)
             if self.cue_pending:
                 self.cue_pending = False
-                await self.dispatch_chime(pattern, device, data["sounds"][style], 100)
+                await self.play_chime(device, data["sounds"][style], 100)
         else:
             self.cue_pending = False
             if now >= self.next_cue:
                 self.next_cue += (1 + int((now - self.next_cue) / interval)) * interval
                 late = now - (self.next_cue - interval)
                 if not synced or late < cycle / 2:
-                    await self.dispatch_chime(pattern, device, profile["pendingSound"], profile["level"],
+                    await self.play_chime(device, profile["pendingSound"], profile["level"],
                                           period if synced else 0, late)
             self.delay = min(self.delay, self.next_cue - now)
-
-    async def dispatch_chime(self, pattern, *args):
-        if pattern != "flash":
-            await self.play_chime(*args)
-        elif not self.sound_task or self.sound_task.done():
-            # Audio drain must never hold a red frame on.
-            async def play():
-                try:
-                    await self.play_chime(*args)
-                except Exception:
-                    LOG.exception("Critical cue failed")
-            self.sound_task = asyncio.create_task(play())
 
     async def send_frame(self, device, frame, anim, until):
         old = getattr(device, "notification_frame", (None, 0))

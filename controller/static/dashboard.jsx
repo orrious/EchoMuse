@@ -11112,7 +11112,7 @@ function NotificationSettings() {
   const collision = edit && [...Object.keys(cfg.presets),...Object.keys(cfg.custom)]
     .some(n=>n.toLowerCase()===edit.name.trim().toLowerCase());
   return <div style={{display:'grid',gap:18,color:'var(--text)'}}>
-    <style>{`@keyframes emRingRotate{to{transform:rotate(360deg)}} @keyframes emRingFlash{0%{opacity:1}50%{opacity:0}} @keyframes emRingPulse{0%,100%{opacity:.15}50%{opacity:1}}
+    <style>{`@keyframes emRingRotate{to{transform:rotate(360deg)}} @keyframes emRingPulse{0%,100%{opacity:.15}50%{opacity:1}}
       @media(prefers-reduced-motion:reduce){.em-ring-example{animation:none!important}}`}</style>
     <Toggle label="Enable notifications" sub="Show notification rings on all compatible Echos. Turning this off keeps pending messages."
       disabled={busy || !!edit} value={cfg.enabled} onChange={enabled=>save({enabled})}/>
@@ -11121,7 +11121,7 @@ function NotificationSettings() {
     <div style={{...row,background:'var(--card)',padding:18,borderRadius:16,gap:22}}>
       <div style={{background:'#171b22',borderRadius:'50%',padding:8}}>
         <svg className="em-ring-example" width="106" height="106" viewBox="0 0 100 100" aria-label="Ring preview"
-          style={{display:'block',opacity:previewRing?.opacity,animation:previewRing?'none':rotating?'emRingRotate '+(Math.max(50,Math.min(10000,spec.periodMs))*12)+'ms steps(12) infinite':spec.pattern==='flash'?'emRingFlash '+duration+'ms steps(1,end) infinite':spec.pattern==='pulse'?'emRingPulse '+duration+'ms ease-in-out infinite':'none'}}>
+          style={{display:'block',opacity:previewRing?.opacity,animation:previewRing?'none':rotating?'emRingRotate '+(Math.max(50,Math.min(10000,spec.periodMs))*12)+'ms steps(12) infinite':(spec.pattern==='flash'||spec.pattern==='pulse')?'emRingPulse '+duration+'ms ease-in-out infinite':'none'}}>
           {Array.from({length:12},(_,i)=><circle key={i} cx="50" cy="9" r="6" transform={'rotate('+i*30+' 50 50)'}
             fill={previewRing?previewHex(previewRing.colors[i%previewRing.colors.length]):spec.pattern==='spin' && i!==0 && i!==11?'#343944':previewHex(spec.colors[i%spec.colors.length])}/>)}
         </svg>

@@ -28,7 +28,7 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
             await self.ring.refresh()
             anim = json.loads(self.send.call_args.args[0])["anim"]
             if pattern == "flash":
-                self.assertEqual(anim, dict(pattern="solid", colors=colors, ttlSec=1))
+                self.assertEqual(anim, dict(pattern="pulse", colors=colors, periodMs=period, ttlSec=25))
                 continue
             self.assertEqual((anim["pattern"], anim["colors"], anim["periodMs"]),
                              (pattern, colors, period))
@@ -44,12 +44,17 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
             Preferences.validate(dict(enabled=True, style="S", custom={"S":dict(pattern="solid",colors=[[255,0,0]])}))
         self.ring.enabled = True
         self.ring.style = CRITICAL
+        self.ring.arm_cue()
         await self.ring.refresh()
-        for step, expected in [(1, "off"), (2, "solid")]:
-            self.ring.flash_start -= .5
-            self.device.notification_frame = (self.device.notification_frame[0], 0)
-            await self.ring.refresh()
-            self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], expected)
+        self.assertEqual(json.loads(self.send.call_args.args[0])["anim"],
+                         dict(pattern="pulse", colors=[[180, 0, 0]], periodMs=1000, ttlSec=25))
+        self.ring.arrival_until = 0
+        await self.ring.refresh()
+        self.send.assert_awaited_once()
+        self.device.notification_frame = (self.device.notification_frame[0], 0)
+        await self.ring.refresh()
+        self.assertEqual(self.send.await_count, 2)
+        self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "pulse")
         self.server.mic_muted = True
         await self.ring.refresh()
         self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "off")
