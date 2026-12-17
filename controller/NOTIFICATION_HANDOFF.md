@@ -26,7 +26,7 @@ turn it off. Turning it off does not acknowledge a message.
 - The controller also exposes one switch per available notification. Use
   `switch.echomuse_controller_notification_info` for a system-wide Info
   request. The category switches work independently of the picker. For household
-  messages, listen for `supernotify_inbox_changed` and query
+  messages, the live `echomuse_controller` delivery targets Info. Listen for `supernotify_inbox_changed` and query
   `supernotify.get_pending_notifications`. Count only rows where `person` is
   null. Keep the household switch on until that count reaches zero. Never
   infer the inbox state from one acknowledgment or one delivery event.
@@ -93,3 +93,13 @@ The new fresh-install defaults and dashboard swatch were tested in a
 separate image. Do not assume that publishing a commit deploys that image.
 For further testing, use simulated endpoints first. A live category switch
 can play on every connected Dot. Obtain permission before live audible tests.
+
+
+## Household verification
+
+The live household automation queries Supernotify after inbox changes,
+Home Assistant startup and Info reconnection. Two distinct household test
+messages kept Info on. Acknowledging the first left Info on, and acknowledging
+the last turned it off. The generic ring remained off throughout. The test
+used distinct notification IDs, titles and message bodies. Confirm both items
+are pending before testing the first acknowledgment.

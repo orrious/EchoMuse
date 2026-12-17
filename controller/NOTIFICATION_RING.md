@@ -76,10 +76,9 @@ use device RGB (145, 75, 0) to compensate for green-heavy LEDs.
 ## Household example
 
 Use the [Supernotify inbox](https://github.com/orrious/supernotify/blob/9bc34cee8e3ca9b5ede16ee212d44af9cf0c0e7e/docs/usage/pending.md)
-for persistence and acknowledgment. The example dedicates one switch to the
-household inbox. Use the same entity in the delivery and automation. The
-generic ring follows the shared default and can sound an alarm when Critical
-is selected. Use the Info category switch instead for a fixed yellow pulse.
+for persistence and acknowledgment. The household delivery and automation both use the Info switch.
+Keep the generic ring separate. It follows the shared default and can sound
+an alarm when Critical is selected.
 
 Merge this explicit delivery into the existing Supernotify configuration.
 
@@ -91,7 +90,7 @@ supernotify:
       action: switch.turn_on
       inclusion: [explicit]
       target:
-        entity_id: switch.echomuse_controller_notification_ring
+        entity_id: switch.echomuse_controller_notification_info
 ```
 
 ```yaml
@@ -105,7 +104,7 @@ triggers:
   - trigger: homeassistant
     event: start
   - trigger: state
-    entity_id: switch.echomuse_controller_notification_ring
+    entity_id: switch.echomuse_controller_notification_info
     from: "unavailable"
     to: ["on", "off"]
 actions:
@@ -117,10 +116,10 @@ actions:
   - variables:
       desired: "{{ 'on' if inbox.notifications | selectattr('person','none') | list | count else 'off' }}"
   - condition: template
-    value_template: "{{ states('switch.echomuse_controller_notification_ring') in ['on','off'] and not is_state('switch.echomuse_controller_notification_ring', desired) }}"
+    value_template: "{{ states('switch.echomuse_controller_notification_info') in ['on','off'] and not is_state('switch.echomuse_controller_notification_info', desired) }}"
   - action: "switch.turn_{{ desired }}"
     target:
-      entity_id: switch.echomuse_controller_notification_ring
+      entity_id: switch.echomuse_controller_notification_info
 ```
 
 A successful delivery with `persistent: true` creates a pending message.
