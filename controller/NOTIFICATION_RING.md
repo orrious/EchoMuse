@@ -75,25 +75,17 @@ use device RGB (145, 75, 0) to compensate for green-heavy LEDs.
 
 ## Household example
 
-Replace the switch entity in both examples. Merge the deliveries into Supernotify,
-then use the second block as a Home Assistant automation. This dedicates the switch
-to all pending household messages. Snoozed and personal copies do not light it.
-Enable acknowledgment events in Notification Desk for signed-in Supernotify acknowledgments.
+Use the [Supernotify inbox](https://github.com/orrious/supernotify/blob/9bc34cee8e3ca9b5ede16ee212d44af9cf0c0e7e/docs/usage/pending.md)
+for persistence and acknowledgment. The example dedicates one switch to the
+household inbox. Use the same entity in the delivery and automation. The
+generic ring follows the shared default and can sound an alarm when Critical
+is selected. Use the Info category switch instead for a fixed yellow pulse.
+
+Merge this explicit delivery into the existing Supernotify configuration.
 
 ```yaml
 supernotify:
   delivery:
-    desk_household:
-      transport: generic
-      action: notification_desk.create
-      inclusion: [explicit]
-      target_required: never
-      options:
-        raw: true
-      data:
-        notification_id: "{{ notification_id }}"
-        audience: household
-        priority: "{{ notification_priority }}"
     echomuse_controller:
       transport: generic
       action: switch.turn_on
@@ -109,7 +101,7 @@ trace:
   stored_traces: 0
 triggers:
   - trigger: event
-    event_type: notification_desk_changed
+    event_type: supernotify_inbox_changed
   - trigger: homeassistant
     event: start
   - trigger: state
@@ -119,11 +111,11 @@ triggers:
 actions:
   - delay:
       seconds: 1
-  - action: notification_desk.get_pending
+  - action: supernotify.get_pending_notifications
     data: {}
     response_variable: inbox
   - variables:
-      desired: "{{ 'on' if inbox.notifications | selectattr('audience','eq','household') | list | count else 'off' }}"
+      desired: "{{ 'on' if inbox.notifications | selectattr('person','none') | list | count else 'off' }}"
   - condition: template
     value_template: "{{ states('switch.echomuse_controller_notification_ring') in ['on','off'] and not is_state('switch.echomuse_controller_notification_ring', desired) }}"
   - action: "switch.turn_{{ desired }}"
@@ -131,16 +123,27 @@ actions:
       entity_id: switch.echomuse_controller_notification_ring
 ```
 
-Send both deliveries together. Acknowledge the returned id using
-supernotify.acknowledge with notification_id, or clear the message in Desk.
+A successful delivery with `persistent: true` creates a pending message.
+Use a distinct ID for each independent message. Reusing an ID replaces the
+current message. Keep private deliveries off the household switch.
 
 ```yaml
 action: supernotify.notify
 data:
+  notification_id: household_reminder
   message: A household reminder
+  persistent: true
+  pending_for: household
+  clear_on_read: false
   delivery_selection: fixed
-  delivery: [desk_household, echomuse_controller]
+  delivery: [echomuse_controller]
 ```
+
+Acknowledge through the Supernotify inbox or `supernotify.acknowledge_notification`.
+The event carries no message data. The query excludes snoozed messages by
+default. Its household rows have a null `person`. Acknowledging one of two
+household reminders leaves the ring active. The last acknowledgment, snooze
+or expiry turns it off. Resuming a reminder lights it again.
 
 ## Arrival and pending cues
 
@@ -209,4 +212,4 @@ Dots switch to the first remaining notification. Keep at least one available.
 Custom notifications are permanently removed. Deleted built-in notifications
 can be restored with their factory settings from Deleted built-in notifications.
 Check Home Assistant automations that select the deleted name. This operation
-does not delete any messages in Notification Desk.
+does not delete any messages in the Supernotify inbox.

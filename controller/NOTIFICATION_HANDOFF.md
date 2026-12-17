@@ -9,10 +9,13 @@ for the category table, Home Assistant examples and operator instructions.
 ## Ownership and behavior
 
 EchoMuse owns the system-wide notification library, the shared default and
-the display priority. Supernotify routes messages. Notification Desk tracks
-messages, snoozes and acknowledgments. Neither integration needs to know the
-EchoMuse priority numbers. No changes to those integrations accompanied the
-category work. A category switch represents one active request, regardless
+the display priority. Supernotify routes messages and owns the inbox,
+including persistence, snoozing, reminders and acknowledgments. Use the
+[Supernotify pending notification contract](https://github.com/orrious/supernotify/blob/9bc34cee8e3ca9b5ede16ee212d44af9cf0c0e7e/docs/usage/pending.md).
+Supernotify does not need EchoMuse priority numbers. Keep the two priority
+systems independent.
+
+A category switch represents one active request, regardless
 of how many messages a sender associates with it. The sender decides when to
 turn it off. Turning it off does not acknowledge a message.
 
@@ -22,9 +25,11 @@ turn it off. Turning it off does not acknowledge a message.
   Ring switch uses the selected default, which **can** sound that alarm.
 - The controller also exposes one switch per available notification. Use
   `switch.echomuse_controller_notification_info` for a system-wide Info
-  request. The category switches work independently of the picker. Existing
-  household automation uses the generic ring switch. It does not automatically
-  assign categories to incoming messages.
+  request. The category switches work independently of the picker. For household
+  messages, listen for `supernotify_inbox_changed` and query
+  `supernotify.get_pending_notifications`. Count only rows where `person` is
+  null. Keep the household switch on until that count reaches zero. Never
+  infer the inbox state from one acknowledgment or one delivery event.
 - Priority from highest to lowest is Critical 100, Warning 80, Attention 60,
   Reminder 50, Personal 40, Info 20 and Success 10. A higher priority hides
   the lower request. Clearing the winner resumes the pending phase of the next
