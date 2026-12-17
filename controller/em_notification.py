@@ -3,6 +3,7 @@ import asyncio
 from functools import lru_cache
 import json
 import logging
+import math
 from pathlib import Path
 
 LOG = logging.getLogger(__name__)
@@ -176,7 +177,6 @@ def classic_pcm(name):
 def chime_pcm(name):
     """48 kHz mono signed PCM. Short fades avoid clicks between notes."""
     from array import array
-    import math
     import sys
 
     if name in CLASSIC:
@@ -248,6 +248,14 @@ def private_snapshot(payload):
                 raise ValueError("Invalid indicator color")
             result[target].append((level, tuple(rgb)))
     return result
+
+
+def pending_timing(pattern, period, profile):
+    """Return visual cycle and audio interval in seconds, using whole cycles."""
+    cycle_ms = 4000 if pattern == "solid" else period * (12 if pattern in ("spin", "rotate") else 1)
+    minimum = 1 if pattern == "pulse" and profile["pendingSound"] == "Gentle pulse" else math.ceil(1500 / cycle_ms)
+    count = profile.get("soundMultiplier", 4 if pattern == "flash" else 1)
+    return cycle_ms / 1000, cycle_ms * max(minimum, count) / 1000
 
 
 class Ring:
@@ -442,16 +450,13 @@ class Ring:
             colors = [[round(c * brightness / 100) for c in rgb] for rgb in colors]
         frame = (phase, style, ring, pattern, colors, period)
         changed = owner != frame
-        cycle = period / 1000 if pattern == "pulse" else 4
-        # For fast pulses skip whole cycles so cues never overlap.
-        import math
+        cycle, interval = pending_timing(pattern, period, profile)
         synced = pattern == "pulse" and profile["pendingSound"] == "Gentle pulse"
-        interval = cycle if synced else cycle * math.ceil(1.5 / cycle)
         if pattern == "flash":
             # Run the fade on the Dot. Keep its clock running across phases
             # when the same ring is used for both arrival and pending.
             if changed:
-                self.next_cue = now + 4
+                self.next_cue = now + min(interval, 4 * cycle)
             if changed and owner and owner[1:] == frame[1:] and now < until:
                 device.notification_frame = (frame, until)
             elif changed or now >= until:
@@ -462,8 +467,10 @@ class Ring:
             self.delay = min(1, until - now)
         elif changed or now >= until:
             anim = dict(pattern=pattern, colors=colors, periodMs=period, ttlSec=25)
-            await self.send_frame(device, frame, anim, now + cycle * math.ceil(12 / cycle))
-            self.next_cue = now + (cycle / 4 if synced else max(.04, cycle / 2 - .125))
+            step = period / 1000 if pattern in ("spin", "rotate") else cycle
+            await self.send_frame(device, frame, anim, now + step * math.ceil(12 / step))
+            if changed:
+                self.next_cue = now + (cycle / 4 if synced else (min(2, cycle / 2) if pattern in ("spin", "rotate") else cycle / 2 - .125))
         if arrival:
             end = self.private_until if choice else self.arrival_until
             self.delay = min(self.delay, end - now)
@@ -681,6 +688,11 @@ class Preferences:
             profiles[key] = dict(arrival=arrival, pending=pending, pendingSound=sound, level=level,
                                  arrivalLevel=arrival_level, brightness=brightness,
                                  priority=priority, autoClear=timeout)
+            if "soundMultiplier" in item:
+                multiplier = item["soundMultiplier"]
+                if type(multiplier) is not int or not 1 <= multiplier <= 12:
+                    raise ValueError("Choose a sound multiplier from 1 to 12.")
+                profiles[key]["soundMultiplier"] = multiplier
             if key in SN_STYLES.values():
                 profiles[key]["overrideRecipientColor"] = item.get("overrideRecipientColor", False)
             for phase in ("arrival", "pending"):

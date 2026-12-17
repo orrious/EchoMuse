@@ -11085,6 +11085,14 @@ function NotificationSettings({devices}) {
     return Array.isArray(choice)?{pattern:choice[0],colors:choice[1],periodMs:choice[2]}:choice;
   }
   function brightnessFor(part) {return profile[part+'Brightness']??profile.brightness??100;}
+  function pendingTiming(ring) {
+    const {pattern,periodMs}=ring;
+    const ms=pattern==='solid'?4000:periodMs*(['spin','rotate'].includes(pattern)?12:1);
+    const sync=pattern==='pulse' && profile.pendingSound==='Gentle pulse';
+    const minimum=sync?1:Math.ceil(1500/ms);
+    const count=Math.max(minimum,profile.soundMultiplier??(pattern==='flash'?4:1));
+    return {cycle:ms/1000,count,minimum,interval:ms*count/1000};
+  }
   function standaloneProfile() {
     return {...profile,arrival:'',pending:'',arrivalRing:ringFor('arrival'),pendingRing:ringFor('pending'),
       arrivalBrightness:brightnessFor('arrival'),pendingBrightness:brightnessFor('pending')};
@@ -11140,10 +11148,11 @@ function NotificationSettings({devices}) {
       const duration=phase==='arrival'?Math.max(1.5,segments[0].buffer?.duration||0):15;
       const start=ctx.currentTime+.03;
       for (const {pending,ring,cue,sync,buffer,offset} of segments) {
-        const cycle=ring.pattern==='pulse'?Math.max(.4,Math.min(10,ring.periodMs/1000)):4;
+        const {cycle,interval}=pendingTiming(ring);
         const volume=(pending?profile.level:(profile.arrivalLevel??100))/100;
-        const interval=sync?cycle:cycle*Math.ceil(1.5/cycle);
-        const first=pending?(sync?cycle/4:ring.pattern==='flash'?4:cycle/2-.125):0;
+        const moving=['spin','rotate'].includes(ring.pattern);
+        const first=!pending?0:sync?cycle/4:ring.pattern==='flash'?Math.min(interval,4*cycle):
+          moving?Math.min(2,cycle/2):cycle/2-.125;
         for(let t=offset+first;t<duration;t+=interval) {
           const gain=ctx.createGain();
           if (sync) {
@@ -11211,6 +11220,7 @@ function NotificationSettings({devices}) {
           !Number.isInteger(periodMs)) throw Error('Choose an EchoMuse notification JSON file.');
       if (!Object.hasOwn(cfg.chimes,sound)) throw Error('Unknown notification sound.');
       if (!profile || !Object.hasOwn(cfg.chimes,profile.pendingSound) || !(Number.isInteger(profile.level)&&profile.level>=0&&profile.level<=100) ||
+          (profile.soundMultiplier!==undefined && (!Number.isInteger(profile.soundMultiplier)||profile.soundMultiplier<1||profile.soundMultiplier>12)) ||
           ![profile.arrival,profile.pending].every(n=>n==='' || Object.hasOwn(cfg.presets,n) || Object.hasOwn(cfg.custom,n)))
         throw Error('Check the phase settings and import referenced rings first.');
       for (const part of ['arrival','pending']) {
@@ -11296,6 +11306,7 @@ function NotificationSettings({devices}) {
         const cue = pending ? profile.pendingSound : sound;
         const ring = ringFor(phase);
         const {colors,pattern,periodMs}=ring;
+        const timing=pendingTiming(ring);
         const brightness=brightnessFor(phase);
         const volume=pending?profile.level:(profile.arrivalLevel??100);
         const spin=pattern==='spin', moving=spin||pattern==='rotate';
@@ -11346,6 +11357,13 @@ function NotificationSettings({devices}) {
             onChange={e=>pending?setPhase({pendingSound:e.target.value}):setEdit({...edit,sound:e.target.value})}>
             {Object.keys(cfg.chimes).map(n=><option key={n}>{n}</option>)}
           </select>:<div>{cue}</div>}
+          {pending && cue!=='Silent' && <label>Sound interval · Every {timing.interval} s
+            {edit && <select aria-label="Pending sound multiplier" style={input} disabled={locked}
+              value={timing.count} onChange={e=>setPhase({soundMultiplier:Number(e.target.value)})}>
+              {Array.from({length:13-timing.minimum},(_,i)=>i+timing.minimum).map(n=>
+                <option key={n} value={n}>{n}× {pattern==='solid'?'4 s':'ring cycle'}</option>)}
+            </select>}
+          </label>}
           <label>Volume · {cue==='Silent'?'Off':volume+'%'}
             {edit && <input type="range" aria-label={title+' volume'} style={{width:'100%'}} min={0} max={100} disabled={locked||cue==='Silent'}
               value={volume} onChange={e=>setPhase({[pending?'level':'arrivalLevel']:Number(e.target.value)})}/>}

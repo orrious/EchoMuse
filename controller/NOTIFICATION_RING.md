@@ -151,14 +151,15 @@ Saving or exporting a pattern captures the actual settings of both phases.
 Older patterns that use ring references are resolved when opened.
 
 - Arrival plays once when the switch turns on and lasts 1.5 seconds.
-- Pending repeats until cleared. Gentle pulse follows the bright half of each
-  pulsing ring cycle. The sound swells to the light peak and fades to silence.
-  Preview pending runs for 15 seconds. Other chimes skip fast cycles
-  to avoid overlap. Non-pulsing patterns repeat their cue every four seconds.
+- Under **Pending → Sound interval**, select the number of ring cycles
+  between sounds. With a four-second pulse, 3× plays every twelve seconds.
+  This changes repetition only. Gentle pulse still follows the bright half
+  of the selected cycle. Spin and Rotate use full rotations. Steady uses a
+  four-second base. Flash defaults to 4× and other motions to 1×.
+  To avoid overlapping chimes, the editor skips intervals under 1.5 seconds
+  except for synchronized Gentle pulse. The preview lasts 15 seconds, so
+  longer intervals may play only once.
 
-Yellow slow pulse starts with steady yellow and Silver bells. Pending uses
-a four-second yellow pulse and Gentle pulse at 10% signal amplitude. These
-are approximate EchoMuse defaults. Adjust the pending level independently.
 Audio is opt-in. Muted or busy Echos skip playback. Choose Silent for either
 phase to disable its sound. Sound previews follow the selected preview device.
 

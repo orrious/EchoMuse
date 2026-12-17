@@ -232,6 +232,35 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(play.await_count, 3)
             self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "off")
 
+    async def test_pending_multiplier_survives_renewal(self):
+        profile = self.prefs.data["phases"][notification.INFO]
+        profile["soundMultiplier"] = 5
+        self.prefs.save(self.prefs.data)
+        self.prefs.load()
+        self.ring.enabled = True
+        await self.ring.refresh()
+        due = asyncio.get_running_loop().time() - .01
+        self.ring.next_cue = due
+        await self.ring.refresh()
+        self.assertAlmostEqual(self.ring.next_cue, due + 20)
+        self.device.notification_frame = (self.device.notification_frame[0], 0)
+        await self.ring.refresh()
+        self.assertAlmostEqual(self.ring.next_cue, due + 20)
+        for bad in (0, 13, 1.5, True):
+            self.prefs.data["phases"][notification.INFO]["soundMultiplier"] = bad
+            with self.assertRaisesRegex(ValueError, "multiplier"):
+                self.prefs.validate(self.prefs.data)
+
+    def test_pending_intervals(self):
+        timing = notification.pending_timing
+        alarm = {"pendingSound": "Alarm"}
+        self.assertEqual(timing("flash", 1000, alarm), (1, 4))
+        self.assertEqual(timing("pulse", 400, alarm), (.4, 1.6))
+        alarm["soundMultiplier"] = 3
+        self.assertEqual(timing("spin", 100, alarm), (1.2, 3.6))
+        self.assertEqual(timing("solid", 0, alarm), (4, 12))
+        self.assertEqual(timing("flash", 1200, alarm), (1.2, 3.6))
+
     async def test_single_dot_isolation_and_preemption(self):
         import em_notification as n
         self.device.speaker_busy = 0
