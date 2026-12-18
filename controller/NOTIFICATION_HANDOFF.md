@@ -101,34 +101,15 @@ are pending before testing the first acknowledgment.
 
 ## Private indicators from Supernotify
 
-Supernotify 2.22.0-beta.10 pairs with one controller using a separate
-random 32-byte secret encoded as 64 hex characters. Store identical values
-in EchoMuse data/supernotify.key and HA /config/.storage/echomuse-MAC.key.
-Use the controller MAC in lowercase without separators. Restrict both files
-to the service account and keep them out of Git. Restart the controller and
-reload Supernotify after pairing. The live installation is already paired.
+Supernotify beta.11 uses the [managed notification client](MANAGED_NOTIFICATIONS.md)
+as one paired integration. The live pairing ID is `supernotify`. The controller
+stores each source separately under data/notification-sources. Supernotify
+reads /config/.storage/echomuse-supernotify-MAC.key, where MAC is lowercase
+without separators. Preserve the key and catalog during upgrades.
+The old single-source actions and signing format are unsupported.
 
-Only two ESPHome actions handle managed requests. Both take a signed packet
-bound to the controller MAC, operation and timestamp. Keep clocks synchronized.
-The signature authenticates the sender. Protect the network separately for
-confidentiality. Recipient labels and target devices are in the catalog.
-
-- managed_profiles_MAC replaces the paired owner's complete catalog on setup,
-  reconnect or recipient edits. Each recipient has one stable group ID and
-  five child references of the form group/priority. The controller resolves
-  the editable priority settings at display time. A removed group loses all
-  activations. Only approved override fields pass validation.
-- managed_active_MAC replaces the active set on inbox changes and every
-  40 seconds. Each opaque ID derives from recipient, notification ID and
-  revision. Its value must reference an existing profile. Message bodies,
-  titles and raw notification IDs stay in HA. If updates cease, managed
-  indicators expire in 120 seconds. A restart begins with no managed
-  activations until the next sync. Equal priority indicators rotate every
-  four seconds and lower priorities resume without a new arrival.
-
-The controller exposes GET and POST /api/notifications/active to admins.
-Clear suppresses a managed ID through renewals and restarts until absent
-from a signed active set. Disable persists per recipient. Neither action
-changes the Supernotify inbox. Manual Dot rings, the controller ring and
-system profile switches have separate off controls on the same page.
-Household Medium remains controlled by the HA automation.
+The generic profile registry owns priority inheritance, override validation,
+blocking, revocation and expiration. Supernotify supplies recipient choices
+and opaque per-revision activation IDs. The separate household Medium
+automation remains unchanged. Never add inbox or recipient logic to the
+controller.

@@ -119,18 +119,36 @@ DEFAULT_CHIMES.update({
 
 
 # Binding uses stable keys, independent of the editable label and local rank.
-SN_STYLES = {"critical": CRITICAL}
+PRIORITY_STYLES = {"critical": CRITICAL}
 for _level, _rank, _color, _period, _chime in (
     ("High", 80, [180, 34, 0], 1600, "Warning double"),
     ("Medium", 20, [145, 75, 0], 4000, "Echo 01 · Classic"),
     ("Low", 15, [0, 35, 180], 4500, "Silent"),
     ("Minimum", 5, [0, 35, 180], 5000, "Silent"),
 ):
-    _key = "Supernotify · " + _level
-    SN_STYLES[_level.lower()] = _key
+    _key = "Priority · " + _level
+    PRIORITY_STYLES[_level.lower()] = _key
     CATEGORIES[_key] = (_level, _rank, 0)
     PRESETS[_key] = ("pulse", [_color], _period)
     DEFAULT_CHIMES[_key] = _chime
+
+
+# Preserve saved profile references from the original four additional priorities.
+def migrate_priority_key(key):
+    if isinstance(key, str) and key.startswith("Supernotify · "):
+        return PRIORITY_STYLES.get(key.split(" · ")[-1].lower(), key)
+    return key
+
+
+def upgrade_priorities(data):
+    data["style"] = migrate_priority_key(data["style"])
+    data["deleted"] = [migrate_priority_key(key) for key in data.get("deleted", [])]
+    for name in ("phases", "sounds", "overrides", "labels"):
+        data[name] = {migrate_priority_key(k): v for k, v in data.get(name, {}).items()}
+    for phase in data["phases"].values():
+        for part in ("arrival", "pending"):
+            if part in phase:
+                phase[part] = migrate_priority_key(phase[part])
 
 
 class ActiveNotifications:
@@ -143,6 +161,7 @@ class ActiveNotifications:
     def load(self, available, now):
         if self.path.exists():
             saved = json.loads(self.path.read_text())
+            saved = {migrate_priority_key(k): t for k, t in saved.items()}
             self.requests = {k: t for k, t in saved.items()
                              if k in available and (not t or t > now)}
 
@@ -274,7 +293,7 @@ class Ring:
         if not self.private_colors or self.test_config:
             return None
         def rank(item):
-            return data["phases"][SN_STYLES[item[0]]]["priority"]
+            return data["phases"][PRIORITY_STYLES[item[0]]]["priority"]
         highest = max(map(rank, self.private_colors))
         palette = [item for item in self.private_colors if rank(item) == highest]
         if self.enabled or self.broadcast:
@@ -396,7 +415,7 @@ class Ring:
         choice = self.private_choice(now, data, style)
         if choice:
             level, color, group_id = choice
-            style = SN_STYLES[level]
+            style = PRIORITY_STYLES[level]
             arrival = choice == self.private_arrival and now < self.private_until
         else:
             arrival = now < self.arrival_until
@@ -528,12 +547,13 @@ class Preferences:
     def __init__(self, path=Path("data/notification-settings.json")):
         self.path = path
         # Keep legacy animations available for restore and existing phase references.
-        self.data = self.validate(dict(enabled=True, style=SN_STYLES["medium"], custom={},
-                                       deleted=[k for k in PRESETS if k not in SN_STYLES.values()]))
+        self.data = self.validate(dict(enabled=True, style=PRIORITY_STYLES["medium"], custom={},
+                                       deleted=[k for k in PRESETS if k not in PRIORITY_STYLES.values()]))
 
     def load(self):
         if self.path.exists():
             saved = json.loads(self.path.read_text())
+            upgrade_priorities(saved)
             for spec in saved.get("custom", {}).values():
                 if self.steady_red(spec):
                     spec.update(pattern="flash", periodMs=1000)
@@ -668,8 +688,8 @@ class Preferences:
             sound = item.get("pendingSound", default_sound)
             level = item.get("level", 1 if key == INFO else 40 if key == CRITICAL else 10)
             arrival_level = item.get("arrivalLevel", 100)
-            brightness = item.get("brightness", 30 if key == SN_STYLES["minimum"] else 100)
-            if key in SN_STYLES.values() and type(item.get("overrideRecipientColor", False)) is not bool:
+            brightness = item.get("brightness", 30 if key == PRIORITY_STYLES["minimum"] else 100)
+            if key in PRIORITY_STYLES.values() and type(item.get("overrideRecipientColor", False)) is not bool:
                 raise ValueError("Invalid recipient color override.")
             if any(type(v) is not int or not 0 <= v <= 100 for v in (level, arrival_level)):
                 raise ValueError("Choose volumes from 0 to 100%.")
@@ -687,7 +707,7 @@ class Preferences:
                 if type(multiplier) is not int or not 1 <= multiplier <= 12:
                     raise ValueError("Choose a sound frequency from 1/12× to 1×.")
                 profiles[key]["soundMultiplier"] = multiplier
-            if key in SN_STYLES.values():
+            if key in PRIORITY_STYLES.values():
                 profiles[key]["overrideRecipientColor"] = item.get("overrideRecipientColor", False)
             for phase in ("arrival", "pending"):
                 field = phase + "Ring"

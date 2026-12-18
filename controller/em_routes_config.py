@@ -140,7 +140,9 @@ async def _indicators(request):
     import em_esphome
     try:
         command = await em_http.json_body(request) if request.method == "POST" else None
-        return em_http.ok(em_esphome._controller.indicators(command))
+        response = em_http.ok(em_esphome._controller.indicators(command))
+        response.headers["Cache-Control"] = "no-store"
+        return response
     except (KeyError, TypeError, ValueError):
         return em_http.error("invalid_indicator", "This indicator is no longer available.", 400)
 
@@ -164,7 +166,7 @@ async def _notifications(request):
         except ValueError as exc:
             return em_http.error("invalid_style", str(exc), 400)
     return em_http.ok(dict(em_notification.preferences.data, presets=em_notification.PRESETS,
-                            chimes=em_notification.CHIMES, supernotify=em_notification.SN_STYLES))
+                            chimes=em_notification.CHIMES, priorities=em_notification.PRIORITY_STYLES))
 
 
 @auth.require_admin

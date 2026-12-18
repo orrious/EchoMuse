@@ -48,14 +48,14 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.ring.task, 2)
         self.assertEqual(json.loads(self.send.call_args.args[0])["anim"]["pattern"], "off")
 
-    async def test_supernotify_priority_colors_and_fallback(self):
+    async def test_managed_priority_colors_and_fallback(self):
         self.server.mac_address = "02:EC:00:00:00:01"
         self.server.output_mute = SimpleNamespace(muted=False)
         self.device.speaker_busy = 0
         self.device.cancel_event = asyncio.Event()
         data = self.prefs.data
         data["audible"] = True
-        levels = notification.SN_STYLES
+        levels = notification.PRIORITY_STYLES
         self.assertEqual([self.prefs.label(k).lower() for k in levels.values()], list(levels))
         self.ring.groups = {"recipient": {}}
 
@@ -102,7 +102,7 @@ class NotificationTests(unittest.IsolatedAsyncioTestCase):
             if pattern == "flash":
                 self.assertEqual(anim, dict(pattern="pulse", colors=colors, periodMs=period, ttlSec=25))
                 continue
-            if style == notification.SN_STYLES["minimum"]:
+            if style == notification.PRIORITY_STYLES["minimum"]:
                 colors = [[0, 10, 54]]
             self.assertEqual((anim["pattern"], anim["colors"], anim["periodMs"]),
                              (pattern, colors, period))
@@ -361,7 +361,7 @@ class NotificationPreferencesTests(unittest.TestCase):
             self.assertEqual(set(prefs.options()), {
                 "Critical",
                 "High", "Medium", "Low", "Minimum"})
-            self.assertEqual(prefs.data["style"], notification.SN_STYLES["medium"])
+            self.assertEqual(prefs.data["style"], notification.PRIORITY_STYLES["medium"])
             prefs.save(prefs.restore_pattern("Purple pulse"))
             prefs.save(dict(prefs.data, style="Purple pulse"))
             prefs.load()

@@ -11020,9 +11020,17 @@ function NotificationActivity({view}) {
     const timer=!pending && setInterval(refresh,4000);
     return ()=>{closed=true;clearInterval(timer);};
   },[pending]);
+  const [owner,setOwner]=useState('');
+  const [pairing,setPairing]=useState(null);
   async function send(action,key){
+    if(action==='revoke'&&!window.confirm('Revoke '+key+' and remove all of its profiles and indicators?'))return;
     setPending(true);
-    try {setData(await API.post(endpoint,{action,key}));setError('');}
+    try {
+      const result=await API.post(endpoint,{action,key});
+      if(action==='pair'){setPairing({key,secret:result.secret});setOwner('');}
+      else {setData(result);if(action==='revoke'&&pairing?.key===key)setPairing(null);}
+      setError('');
+    }
     catch(e){setError(e.error||e.message||'Could not update indicator.');}
     finally{setPending(false);}
   }
@@ -11034,24 +11042,40 @@ function NotificationActivity({view}) {
     {error && <div role="alert">{error}</div>}
     {view==='active'?<>
       <div>Active notifications ({data.active.length})</div>
-      <div style={meta}>Clearing a private indicator hides it on its target Dots. The message stays in Supernotify. A switch controlled by an automation may turn back on.</div>
+      <div style={meta}>Clearing a private indicator hides it on its target Dots. The source integration keeps its own message. A switch controlled by an automation may turn back on.</div>
       {data.active.length===0 && <div style={card}>No active notifications.</div>}
       {data.active.map(a=><div style={card} key={a.action+a.key}>
         <div style={{flex:1,minWidth:0}}>
           <strong>{a.name}</strong>
           <div style={meta}>{a.owner} · Priority {a.priority} · {a.targets.join(', ')}</div>
-          <div style={meta}>{a.action==='clear'?'ID '+a.key.slice(0,8)+' · Renewable until ':a.expires?'Expires ':''}{expiry(a.expires)}</div>
+          <div style={meta}>{a.action==='clear'?'ID '+a.key.split(':').pop().slice(0,8)+' · Renewable until ':a.expires?'Expires ':''}{expiry(a.expires)}</div>
         </div>
         <Pill disabled={pending} onClick={()=>send(a.action,a.key)}>Clear</Pill>
       </div>)}
     </>:<>
-      <strong>Supernotify · {data.renewed>Date.now()/1000?'Connected':data.paired?'Waiting for sync':'Not paired'}</strong>
-      <div style={meta}>Edit private indicators in Supernotify → Recipients. Each profile inherits the system priority and arrival settings. Disabling a recipient here blocks their indicators until re-enabled.</div>
+      <strong>Paired integrations</strong>
+      <div style={meta}>Controller {data.mac} · Each integration can manage only its own profiles and active indicators.</div>
+      {Object.entries(data.sources||{}).map(([id,until])=><div style={card} key={id}>
+        <div style={{flex:1}}><strong>{id}</strong><div style={meta}>{until>Date.now()/1000?'Connected':'Waiting for sync'}</div></div>
+        <Pill disabled={pending} onClick={()=>send('revoke',id)}>Revoke</Pill>
+      </div>)}
+      {pairing?<div style={{...card,display:'grid'}}>
+        <strong>Pairing key for {pairing.key}</strong>
+        <div style={meta}>Save this key in the integration now. It is shown only once.</div>
+        <code style={{overflowWrap:'anywhere',userSelect:'all'}}>{pairing.secret}</code>
+        <Pill onClick={()=>setPairing(null)}>Done</Pill>
+      </div>:<div style={{...card,flexWrap:'wrap'}}>
+        <input aria-label="Integration ID" placeholder="Integration ID, e.g. laundry" style={{flex:1,minWidth:150,padding:10,color:'var(--text)',background:'var(--surface)',borderRadius:8,border:'1px solid var(--border)'}}
+          value={owner} maxLength={48} onChange={e=>setOwner(e.target.value.trim().toLowerCase())}/>
+        <Pill disabled={pending||!/^[a-z][a-z0-9_-]{0,47}$/.test(owner)||Object.hasOwn(data.sources||{},owner)} onClick={()=>send('pair',owner)}>Pair integration</Pill>
+      </div>}
+      <strong>Managed profiles</strong>
+      <div style={meta}>Profiles inherit system priority and arrival settings. Disable a profile to block its indicators until re-enabled.</div>
       {!Object.keys(data.groups).length && <div style={card}>No managed profiles.</div>}
       {Object.entries(data.groups).map(([key,g])=><div key={key} style={card}>
         <div style={{flex:1,minWidth:0}}>
-          <strong>{g.label}</strong>
-          <div style={meta}>{g.targets.join(', ')} · {g.color?<><span style={{display:'inline-block',width:12,height:12,borderRadius:12,background:'rgb('+g.color.join(',')+')'}}/> Recipient color</>:'Inherited color'}</div>
+          <strong>{g.label}</strong> · {g.owner}
+          <div style={meta}>{g.targets.join(', ')} · {g.color?<><span style={{display:'inline-block',width:12,height:12,borderRadius:12,background:'rgb('+g.color.join(',')+')'}}/> Profile color</>:'Inherited color'}</div>
           <div style={meta}>{Object.values(data.levels).join(' · ')}</div>
           <div style={meta}>Pending overrides · {[g.motion,g.period&&g.period+' ms',g.sound,g.volume!=null?g.volume+'%':null,g.frequency&&('Every '+g.frequency+' cycle(s)')].filter(Boolean).join(' · ')||'None'}</div>
         </div>
@@ -11101,7 +11125,7 @@ function NotificationSettings({devices}) {
   if (!cfg) return <div role="status">{note || 'Loading notification styles…'}</div>;
   const label = key => cfg.labels?.[key] || key;
   const deleted = cfg.deleted || [];
-  const restorable = deleted.filter(k=>Object.values(cfg.supernotify || {}).includes(k));
+  const restorable = deleted.filter(k=>Object.values(cfg.priorities || {}).includes(k));
   const allKeys = [...Object.keys(cfg.presets),...Object.keys(cfg.custom)];
   const keys = allKeys.filter(k=>!deleted.includes(k));
   const remaining = keys.filter(k=>k!==cfg.style);
@@ -11136,7 +11160,7 @@ function NotificationSettings({devices}) {
   }
   const sound = edit ? edit.sound : cfg.sounds[cfg.style];
   const profile = edit ? edit.profile : cfg.phases[cfg.style];
-  const snLevel = Object.keys(cfg.supernotify || {}).find(level=>cfg.supernotify[level]===(edit?edit.original:cfg.style));
+  const priorityLevel = Object.keys(cfg.priorities || {}).find(level=>cfg.priorities[level]===(edit?edit.original:cfg.style));
   function ringFor(part) {
     if (profile[part+'Ring']) return profile[part+'Ring'];
     const key=profile[part];
@@ -11350,8 +11374,8 @@ function NotificationSettings({devices}) {
         <small style={{color:'var(--muted)'}}>Priority {profile.priority??20} · {profile.autoClear?'Clears after '+profile.autoClear+' seconds':'Until cleared'}. Higher priority displays first.</small>
       </div>
     </div>
-    {snLevel && <div style={{...row,justifyContent:'space-between',padding:'0 4px'}}>
-      <strong>Supernotify · {snLevel[0].toUpperCase()+snLevel.slice(1)}</strong>
+    {priorityLevel && <div style={{...row,justifyContent:'space-between',padding:'0 4px'}}>
+      <strong>Priority · {priorityLevel[0].toUpperCase()+priorityLevel.slice(1)}</strong>
       {edit ? <label><input type="checkbox" checked={!!profile.overrideRecipientColor} disabled={locked}
         onChange={e=>setPhase({overrideRecipientColor:e.target.checked})}/> Override recipient color</label>
         : <span>{profile.overrideRecipientColor?'Use arrival and pending colors':'Use recipient color'}</span>}

@@ -2492,12 +2492,11 @@ class ControllerProtocol(SatelliteServerProtocol):
         elif isinstance(msg, api_pb2.ExecuteServiceRequest) and msg.key in MANAGED_ACTIONS:
             if len(msg.args) == 1:
                 try:
-                    self.fleet.managed.receive(self.fleet.mac.replace(":", "").lower(),
+                    source = self.fleet.managed.receive(self.fleet.mac.replace(":", "").lower(),
                                                MANAGED_ACTIONS[msg.key], msg.args[0].string_)
                     self.fleet.refresh_managed()
-                    log.info("Supernotify %s accepted (%d groups, %d active)",
-                             MANAGED_ACTIONS[msg.key], len(self.fleet.managed.groups),
-                             len(self.fleet.managed.requests))
+                    log.info("Managed %s %s accepted (%d profiles, %d active)",
+                             source.owner, MANAGED_ACTIONS[msg.key], len(source.groups), len(source.requests))
                 except (ValueError, TypeError, RecursionError, OSError):
                     log.warning("Rejected invalid managed notification request")
             yield _HANDLED
@@ -2547,7 +2546,12 @@ class ControllerEndpoint:
         managed = self.managed
         if command:
             action, key = command["action"], command["key"]
-            if action == "switch" and key in self.active.requests:
+            if action == "pair":
+                return {"secret": managed.pair(key)}
+            if action == "revoke":
+                managed.revoke(key)
+                self.refresh_managed()
+            elif action == "switch" and key in self.active.requests:
                 self.activate(key, False)
                 if self.client:
                     self.client._send_many(list(self.switch_states()))
@@ -2565,9 +2569,9 @@ class ControllerEndpoint:
                 managed.control(action, key)
                 self.refresh_managed()
         names = {v.mac_address.replace(":", "").lower(): v.label for v in _servers.values()}
-        groups = {k: dict(v, disabled=k in managed.disabled,
-                          targets=["All Dots" if d == "*" else names.get(d, d) for d in v["dots"]])
-                  for k, v in managed.groups.items()}
+        groups = {owner + ":" + key: dict(row, owner=owner, disabled=key in source.disabled,
+                      targets=["All Dots" if d == "*" else names.get(d, d) for d in row["dots"]])
+                  for owner, source in managed.sources.items() for key, row in source.groups.items()}
         active = []
 
         def add(action, key, style, owner, targets, until=0, label=""):
@@ -2581,13 +2585,16 @@ class ControllerEndpoint:
         for key, server in _servers.items():
             if server.ring.enabled:
                 add("dot", key, prefs.data["style"], "Dot ring", [server.label])
-        for key, group, level in managed.visible():
-            style = em_notification.SN_STYLES[level]
-            if style in prefs.available():
-                add("clear", key, style, "Supernotify", groups[group]["targets"],
-                    managed.until, groups[group]["label"] + " · ")
-        return dict(groups=groups, paired=managed.paired, renewed=managed.until,
-                    levels={level: prefs.label(style) for level, style in em_notification.SN_STYLES.items()
+        for owner, source in managed.sources.items():
+            for key, group, level in source.visible():
+                style = em_notification.PRIORITY_STYLES[level]
+                row = groups[owner + ":" + group]
+                if style in prefs.available():
+                    add("clear", owner + ":" + key, style, owner, row["targets"],
+                        source.until, row["label"] + " · ")
+        return dict(groups=groups, sources={k: v.until for k, v in managed.sources.items()},
+                    mac=self.mac.replace(":", "").lower(),
+                    levels={level: prefs.label(style) for level, style in em_notification.PRIORITY_STYLES.items()
                             if style in prefs.available()},
                     active=sorted(active, key=lambda row: -row["priority"]))
 
@@ -2598,7 +2605,7 @@ class ControllerEndpoint:
             self.private_timer = None
         if snapshot:
             self.private_timer = asyncio.get_running_loop().call_later(
-                max(0, self.managed.until - time.time()), self.set_private, {})
+                max(0, self.managed.next_deadline() - time.time()), self.refresh_managed)
         self.private = snapshot
         for server in _servers.values():
             server.ring.groups = self.managed.groups
@@ -2606,7 +2613,9 @@ class ControllerEndpoint:
 
     def switches(self):
         import hashlib
-        return {int.from_bytes(hashlib.sha256(key.encode()).digest()[:4], "big") | 0x80000000: key
+        # Keep HA entity identities stable after renaming the built-in storage keys.
+        stable = {'Priority · High': 2336163303, 'Priority · Medium': 4067885899, 'Priority · Low': 4033219006, 'Priority · Minimum': 3579880353}
+        return {stable.get(key, int.from_bytes(hashlib.sha256(key.encode()).digest()[:4], "big") | 0x80000000): key
                 for key in em_notification.preferences.available()}
 
     def switch_states(self):

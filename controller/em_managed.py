@@ -1,15 +1,16 @@
-"""Paired Supernotify catalog and expiring, reference-only indicator leases."""
+"""Paired integration catalogs and expiring, reference-only indicator leases."""
 import hashlib
 import hmac
 import json
 from pathlib import Path
 import re
+import secrets
 import time
 
-from em_notification import CHIMES, SN_STYLES
+from em_notification import CHIMES, PRIORITY_STYLES
 
 LEASE = 120
-TOKEN = re.compile("[0-9a-f]{32}")
+TOKEN = re.compile("[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,95}")
 DOT = re.compile("[0-9a-f]{12}")
 
 
@@ -38,10 +39,11 @@ def validate_group(key, row):
             raise ValueError("Invalid " + field)
 
 
-class Managed:
-    def __init__(self, root=Path("data")):
-        self.key = root / "supernotify.key"
-        self.path = root / "managed-notifications.json"
+class Source:
+    def __init__(self, root, owner):
+        self.owner = owner
+        self.key = root / (owner + ".key")
+        self.path = root / (owner + ".json")
         data = json.loads(self.path.read_text()) if self.path.exists() else {}
         self.groups = data.get("groups", {})
         self.disabled = set(data.get("disabled", []))
@@ -49,7 +51,6 @@ class Managed:
         self.requests = {}
         self.until = 0
         self.last = max(time.time_ns(), data.get("last", 0))
-        self.paired = self.key.exists()
 
     def save(self):
         tmp = self.path.with_suffix(".tmp")
@@ -66,10 +67,10 @@ class Managed:
         if len(secret) < 32 or not hmac.compare_digest(signature, expected):
             raise ValueError("Bad signature")
         packet = json.loads(body)
-        if not isinstance(packet, dict) or set(packet) != {"mac", "action", "stamp", "rows"}:
+        if not isinstance(packet, dict) or set(packet) != {"version", "owner", "mac", "action", "stamp", "rows"}:
             raise ValueError("Invalid envelope")
         stamp, rows = packet["stamp"], packet["rows"]
-        if (packet["mac"] != mac or packet["action"] != action or type(stamp) is not int
+        if (packet["owner"] != self.owner or packet["version"] != 1 or packet["mac"] != mac or packet["action"] != action or type(stamp) is not int
                 or abs(time.time_ns() - stamp) > 60_000_000_000 or stamp <= self.last
                 or not isinstance(rows, dict) or len(rows) > 512):
             raise ValueError("Stale or invalid update")
@@ -85,7 +86,7 @@ class Managed:
                 if not TOKEN.fullmatch(key) or not isinstance(ref, str):
                     raise ValueError("Invalid activation")
                 group, level = ref.split("/")
-                if group not in self.groups or level not in SN_STYLES:
+                if group not in self.groups or level not in PRIORITY_STYLES:
                     raise ValueError("Unknown profile")
             changed = self.cleared - rows.keys()
             self.cleared.intersection_update(rows)
@@ -94,7 +95,6 @@ class Managed:
         else:
             raise ValueError("Unknown operation")
         self.last = stamp
-        self.paired = True
         if changed:
             self.save()
 
@@ -110,9 +110,9 @@ class Managed:
         targets = {}
         for _, group, level in self.visible():
             row = self.groups[group]
-            if SN_STYLES[level] not in prefs.available():
+            if PRIORITY_STYLES[level] not in prefs.available():
                 continue
-            item = (level, tuple(row.get("color", [])), group)
+            item = (level, tuple(row.get("color", [])), self.owner + ":" + group)
             for target in row["dots"]:
                 if item not in targets.setdefault(target, []):
                     targets[target].append(item)
@@ -129,3 +129,62 @@ class Managed:
         else:
             raise ValueError("Unknown managed indicator")
         self.save()
+
+OWNER = re.compile("[a-z][a-z0-9_-]{0,47}")
+
+
+class Managed:
+    """The controller, never the caller, assigns the namespace and credential."""
+
+    def __init__(self, root=Path("data")):
+        self.root = root / "notification-sources"
+        self.sources = {p.stem: Source(self.root, p.stem) for p in self.root.glob("*.key")
+                        if OWNER.fullmatch(p.stem)}
+
+    def pair(self, owner):
+        if not OWNER.fullmatch(owner) or owner in self.sources:
+            raise ValueError("Choose a new lowercase integration ID")
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        source = Source(self.root, owner)
+        secret = secrets.token_hex(32)
+        with source.key.open("x") as f:
+            source.key.chmod(0o600)
+            f.write(secret)
+        self.sources[owner] = source
+        return secret
+
+    def revoke(self, owner):
+        source = self.sources[owner]
+        source.path.unlink(missing_ok=True)
+        source.key.unlink()
+        del self.sources[owner]
+
+    def receive(self, mac, action, wire):
+        if len(wire) > 65536:
+            raise ValueError("Oversized packet")
+        packet = json.loads(wire.split(".", 1)[-1])
+        if not isinstance(packet, dict) or packet.get("owner") not in self.sources:
+            raise ValueError("Unknown integration")
+        source = self.sources[packet["owner"]]
+        source.receive(mac, action, wire)
+        return source
+
+    @property
+    def groups(self):
+        return {owner + ":" + key: row for owner, source in self.sources.items()
+                for key, row in source.groups.items()}
+
+    def control(self, action, key):
+        owner, local = key.split(":", 1)
+        self.sources[owner].control(action, local)
+
+    def snapshot(self, prefs):
+        targets = {}
+        for source in self.sources.values():
+            for dot, items in source.snapshot(prefs).items():
+                targets.setdefault(dot, []).extend(items)
+        return targets
+
+    def next_deadline(self):
+        now = time.time()
+        return min((s.until for s in self.sources.values() if s.requests and s.until > now), default=now)
