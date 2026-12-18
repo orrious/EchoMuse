@@ -2487,13 +2487,14 @@ class ControllerProtocol(SatelliteServerProtocol):
             for key, action in MANAGED_ACTIONS.items():
                 yield api_pb2.ListEntitiesServicesResponse(
                     key=key, name="managed_" + action + "_" + self.fleet.mac.replace(":", "").lower(),
-                    args=[api_pb2.ListEntitiesServicesArgument(name="packet", type=api_pb2.SERVICE_ARG_TYPE_STRING)])
+                    args=[api_pb2.ListEntitiesServicesArgument(name=field, type=api_pb2.SERVICE_ARG_TYPE_STRING)
+                          for field in ("source", action)])
             yield api_pb2.ListEntitiesDoneResponse()
         elif isinstance(msg, api_pb2.ExecuteServiceRequest) and msg.key in MANAGED_ACTIONS:
-            if len(msg.args) == 1:
+            if len(msg.args) == 2:
                 try:
-                    source = self.fleet.managed.receive(self.fleet.mac.replace(":", "").lower(),
-                                               MANAGED_ACTIONS[msg.key], msg.args[0].string_)
+                    source = self.fleet.managed.receive(
+                        msg.args[0].string_, MANAGED_ACTIONS[msg.key], msg.args[1].string_)
                     self.fleet.refresh_managed()
                     log.info("Managed %s %s accepted (%d profiles, %d active)",
                              source.owner, MANAGED_ACTIONS[msg.key], len(source.groups), len(source.requests))
@@ -2546,12 +2547,7 @@ class ControllerEndpoint:
         managed = self.managed
         if command:
             action, key = command["action"], command["key"]
-            if action == "pair":
-                return {"secret": managed.pair(key)}
-            if action == "revoke":
-                managed.revoke(key)
-                self.refresh_managed()
-            elif action == "switch" and key in self.active.requests:
+            if action == "switch" and key in self.active.requests:
                 self.activate(key, False)
                 if self.client:
                     self.client._send_many(list(self.switch_states()))

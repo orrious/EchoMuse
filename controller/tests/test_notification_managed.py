@@ -1,6 +1,4 @@
 """Managed leases have a narrower contract than profile registration."""
-import hashlib
-import hmac
 import json
 from pathlib import Path
 import tempfile
@@ -9,8 +7,6 @@ import unittest
 from unittest.mock import patch
 
 from em_managed import Managed, Source
-from echomuse_client import EchoMuseClient
-from types import SimpleNamespace
 from em_notification import Preferences
 
 
@@ -21,8 +17,6 @@ class ManagedTests(unittest.TestCase):
         self.root = Path(folder.name)
         self.prefs = Preferences(self.root / "settings.json")
         self.m = Source(self.root, "example")
-        self.secret = b"test" * 12
-        self.m.key.write_bytes(self.secret)
         self.mac = "02ec12345678"
         self.group = "a" * 32
         self.first, self.second = "b" * 32, "c" * 32
@@ -31,10 +25,7 @@ class ManagedTests(unittest.TestCase):
         self.send("profiles", self.profiles)
 
     def send(self, action, rows):
-        body = json.dumps(dict(version=1, owner="example", mac=self.mac, action=action, stamp=time.time_ns(), rows=rows))
-        wire = hmac.new(self.secret, body.encode(), hashlib.sha256).hexdigest() + "." + body
-        self.m.receive(self.mac, action, wire)
-        return wire
+        self.m.apply(action, rows)
 
     def test_clearing_survives_renewal_and_restart(self):
         self.send("active", self.rows)
@@ -64,11 +55,8 @@ class ManagedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.send("active", self.rows)
 
-    def test_reject_forgery_replay_and_free_form(self):
-        wire = self.send("active", self.rows)
-        for invalid in (wire, wire.replace("medium", "critical"), "unsigned"):
-            with self.assertRaises(ValueError):
-                self.m.receive(self.mac, "active", invalid)
+    def test_reject_free_form(self):
+        self.send("active", self.rows)
         for invalid in ("other/medium", self.group + "/urgent", {"color": [5, 6, 7]}):
             with self.assertRaises(ValueError):
                 self.send("active", {self.first: invalid})
@@ -77,63 +65,48 @@ class ManagedTests(unittest.TestCase):
         self.assertEqual(self.m.requests, self.rows)
 
 
-class PairedTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
+class SourceTests(unittest.TestCase):
+    def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.registry = Managed(self.root)
         self.prefs = Preferences(self.root / "settings.json")
-        self.mac = "02ec00000001"
-        self.packets = []
+        self.catalog = json.dumps({"ready": {"label": "Ready", "dots": ["*"]}})
+        for source in ("washer", "security"):
+            self.registry.receive(source, "profiles", self.catalog)
+            self.renew(source)
 
-        async def call(domain, service, data, blocking):
-            self.assertEqual(domain, "esphome")
-            self.assertTrue(blocking)
-            action = service.removeprefix("echomuse_controller_managed_").removesuffix("_" + self.mac)
-            self.packets.append(data["packet"])
-            self.registry.receive(self.mac, action, data["packet"])
+    def renew(self, source):
+        self.registry.receive(source, "active", '{"same":"ready/low"}')
 
-        self.hass = SimpleNamespace(services=SimpleNamespace(async_call=call))
-        self.a, self.b = [EchoMuseClient(self.hass, self.mac, owner, self.registry.pair(owner).encode())
-                          for owner in ("washer", "security")]
-        for client in (self.a, self.b):
-            await client.register("ready", {"dots": ["*"], "label": "Ready"})
-            await client.activate("same", "ready", "low")
-
-    async def test_same_ids_isolated_across_owners(self):
+    def test_separate_sources_and_restart(self):
         self.assertEqual(len(self.registry.snapshot(self.prefs)["*"]), 2)
-        await self.a.register("ready", {"dots": ["*"], "label": "Changed"})
+        self.registry.receive("washer", "profiles", self.catalog.replace("Ready", "Changed"))
         self.assertEqual(self.registry.groups["security:ready"]["label"], "Ready")
-        await self.a.clear("same")
+        self.registry.receive("washer", "active", "{}")
         self.assertEqual(self.registry.snapshot(self.prefs)["*"], [("low", (), "security:ready")])
-        await self.a.delete("ready")
+        self.registry.receive("washer", "profiles", "{}")
         self.assertEqual(list(self.registry.groups), ["security:ready"])
         self.registry.control("clear", "security:same")
-        await self.b.renew()
-        self.assertFalse(self.registry.snapshot(self.prefs))
         self.registry = Managed(self.root)
-        await self.b.renew()
+        self.renew("security")
         self.assertFalse(self.registry.snapshot(self.prefs))
 
-    async def test_owner_binding_and_revocation(self):
-        forged = EchoMuseClient(self.hass, self.mac, "security", self.a._secret)
+    def test_reject_invalid_source_and_unknown_profile(self):
+        for name in ("../bad", "", "bad:source"):
+            with self.assertRaises(ValueError):
+                self.registry.receive(name, "profiles", self.catalog)
         with self.assertRaises(ValueError):
-            await forged.sync({}, {})
+            self.renew("new")
         with self.assertRaises(ValueError):
-            self.registry.pair("../bad")
-        with self.assertRaises(ValueError):
-            self.registry.pair("security")
-        self.registry.revoke("washer")
-        with self.assertRaises(ValueError):
-            await self.a.renew()
-        self.assertEqual(len(self.registry.snapshot(self.prefs)["*"]), 1)
-        self.assertNotIn("washer", Managed(self.root).sources)
+            self.registry.receive("new", "profiles", '{"bad":{"color":[1,2,3]}}')
+        self.assertNotIn("new", self.registry.sources)
 
-    async def test_expiry_and_disable_are_independent(self):
+    def test_expiry_and_disable_are_independent(self):
         self.registry.sources["washer"].until = time.time() - 1
-        await self.b.renew()
+        self.renew("security")
         self.assertEqual(self.registry.snapshot(self.prefs)["*"], [("low", (), "security:ready")])
         self.registry.control("disable", "security:ready")
-        await self.a.renew()
+        self.renew("washer")
         self.assertEqual(self.registry.snapshot(self.prefs)["*"], [("low", (), "washer:ready")])

@@ -11020,17 +11020,9 @@ function NotificationActivity({view}) {
     const timer=!pending && setInterval(refresh,4000);
     return ()=>{closed=true;clearInterval(timer);};
   },[pending]);
-  const [owner,setOwner]=useState('');
-  const [pairing,setPairing]=useState(null);
   async function send(action,key){
-    if(action==='revoke'&&!window.confirm('Revoke '+key+' and remove all of its profiles and indicators?'))return;
     setPending(true);
-    try {
-      const result=await API.post(endpoint,{action,key});
-      if(action==='pair'){setPairing({key,secret:result.secret});setOwner('');}
-      else {setData(result);if(action==='revoke'&&pairing?.key===key)setPairing(null);}
-      setError('');
-    }
+    try {setData(await API.post(endpoint,{action,key}));setError('');}
     catch(e){setError(e.error||e.message||'Could not update indicator.');}
     finally{setPending(false);}
   }
@@ -11053,28 +11045,13 @@ function NotificationActivity({view}) {
         <Pill disabled={pending} onClick={()=>send(a.action,a.key)}>Clear</Pill>
       </div>)}
     </>:<>
-      <strong>Paired integrations</strong>
-      <div style={meta}>Controller {data.mac} · Each integration can manage only its own profiles and active indicators.</div>
-      {Object.entries(data.sources||{}).map(([id,until])=><div style={card} key={id}>
-        <div style={{flex:1}}><strong>{id}</strong><div style={meta}>{until>Date.now()/1000?'Connected':'Waiting for sync'}</div></div>
-        <Pill disabled={pending} onClick={()=>send('revoke',id)}>Revoke</Pill>
-      </div>)}
-      {pairing?<div style={{...card,display:'grid'}}>
-        <strong>Pairing key for {pairing.key}</strong>
-        <div style={meta}>Save this key in the integration now. It is shown only once.</div>
-        <code style={{overflowWrap:'anywhere',userSelect:'all'}}>{pairing.secret}</code>
-        <Pill onClick={()=>setPairing(null)}>Done</Pill>
-      </div>:<div style={{...card,flexWrap:'wrap'}}>
-        <input aria-label="Integration ID" placeholder="Integration ID, e.g. laundry" style={{flex:1,minWidth:150,padding:10,color:'var(--text)',background:'var(--surface)',borderRadius:8,border:'1px solid var(--border)'}}
-          value={owner} maxLength={48} onChange={e=>setOwner(e.target.value.trim().toLowerCase())}/>
-        <Pill disabled={pending||!/^[a-z][a-z0-9_-]{0,47}$/.test(owner)||Object.hasOwn(data.sources||{},owner)} onClick={()=>send('pair',owner)}>Pair integration</Pill>
-      </div>}
       <strong>Managed profiles</strong>
       <div style={meta}>Profiles inherit system priority and arrival settings. Disable a profile to block its indicators until re-enabled.</div>
       {!Object.keys(data.groups).length && <div style={card}>No managed profiles.</div>}
       {Object.entries(data.groups).map(([key,g])=><div key={key} style={card}>
         <div style={{flex:1,minWidth:0}}>
           <strong>{g.label}</strong> · {g.owner}
+          <div style={meta}>{data.sources?.[g.owner]>Date.now()/1000?'Receiving updates':'Waiting for updates'}</div>
           <div style={meta}>{g.targets.join(', ')} · {g.color?<><span style={{display:'inline-block',width:12,height:12,borderRadius:12,background:'rgb('+g.color.join(',')+')'}}/> Profile color</>:'Inherited color'}</div>
           <div style={meta}>{Object.values(data.levels).join(' · ')}</div>
           <div style={meta}>Pending overrides · {[g.motion,g.period&&g.period+' ms',g.sound,g.volume!=null?g.volume+'%':null,g.frequency&&('Every '+g.frequency+' cycle(s)')].filter(Boolean).join(' · ')||'None'}</div>

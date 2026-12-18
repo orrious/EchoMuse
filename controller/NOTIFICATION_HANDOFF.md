@@ -101,15 +101,14 @@ are pending before testing the first acknowledgment.
 
 ## Private indicators from Supernotify
 
-Supernotify beta.11 uses the [managed notification client](MANAGED_NOTIFICATIONS.md)
-as one paired integration. The live pairing ID is `supernotify`. The controller
-stores each source separately under data/notification-sources. Supernotify
-reads /config/.storage/echomuse-supernotify-MAC.key, where MAC is lowercase
-without separators. Preserve the key and catalog during upgrades.
-The old single-source actions and signing format are unsupported.
+Supernotify beta.12 calls the [ESPHome actions](MANAGED_NOTIFICATIONS.md)
+directly with source `supernotify`. EchoMuse stores each source catalog
+under data/notification-sources. The previous per-integration keys and
+client library are unused. Home Assistant callers are trusted to choose a
+distinct source name. No extra pairing is required.
 
 The generic profile registry owns priority inheritance, override validation,
-blocking, revocation and expiration. Supernotify supplies recipient choices
+blocking and expiration. Supernotify supplies recipient choices
 and opaque per-revision activation IDs. The separate household Medium
 automation remains unchanged. Never add inbox or recipient logic to the
 controller.

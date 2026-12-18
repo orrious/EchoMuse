@@ -238,7 +238,7 @@ indicator clears. Household Medium remains independent. See the
 
 ## Managing active indicators
 
-See [Pair a source](MANAGED_NOTIFICATIONS.md) to connect an integration.
+See [ESPHome actions](MANAGED_NOTIFICATIONS.md) to connect an integration.
 In Settings → Notifications, open **Managed profiles** to review Supernotify
 recipients, target Dots, inherited priorities and pending overrides. Disable
 a recipient to stop displaying their indicators until you re-enable them.
